@@ -1,0 +1,18 @@
+package exa:cargo@0.1.0;
+
+world cargo {
+    import wasi:cli/environment@0.2.2;
+    import wasi:cli/exit@0.2.2;
+    import wasi:cli/stdout@0.2.2;
+    import wasi:cli/stderr@0.2.2;
+    import wasi:filesystem/types@0.2.2;
+    import wasi:filesystem/preopens@0.2.2;
+    import wasi:io/error@0.2.2;
+    import wasi:io/streams@0.2.2;
+    import wasi:io/poll@0.2.2;
+    import wasi:clocks/monotonic-clock@0.2.2;
+    import wasi:http/types@0.2.2;
+    import wasi:http/outgoing-handler@0.2.2;
+
+    export wasi:cli/run@0.2.2;
+}

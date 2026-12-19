@@ -1,0 +1,16 @@
+{
+  "name": "cargo-wasm",
+  "version": "0.1.0",
+  "description": "Cargo package manager for rustc-wasm, written in AssemblyScript",
+  "scripts": {
+    "build":       "asc assembly/index.ts --target release",
+    "build:debug": "asc assembly/index.ts --target debug",
+    "build:p2":    "asc assembly/index.ts --target release && wasm-tools print dist/cargo.wasm | sed 's/(export \"run\" /(export \"wasi:cli\\/run@0.2.2#run\" /' | wasm-tools parse -o dist/cargo.wasm && wasm-tools component embed wit/ dist/cargo.wasm --world exa:cargo/cargo -o dist/cargo.embedded.wasm && wasm-tools component new dist/cargo.embedded.wasm -o dist/cargo.component.wasm",
+    "clean":       "rm -rf dist"
+  },
+  "devDependencies": {
+    "assemblyscript": "^0.27.0"
+  },
+  "dependencies": {
+  }
+}

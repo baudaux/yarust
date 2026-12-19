@@ -1,0 +1,22 @@
+{
+  "targets": {
+    "debug": {
+      "outFile":       "dist/cargo.debug.wasm",
+      "textFile":      "dist/cargo.debug.wat",
+      "sourceMap":     true,
+      "debug":         true
+    },
+    "release": {
+      "outFile":       "dist/cargo.wasm",
+      "optimizeLevel": 3,
+      "shrinkLevel":   0,
+      "converge":      false,
+      "noAssert":      true
+    }
+  },
+  "options": {
+    "stackSize": 8388608,
+    "runtime": "stub",
+    "use": ["abort="]
+  }
+}

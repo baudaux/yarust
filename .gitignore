@@ -1,0 +1,8 @@
+node_modules/
+rustc/dist/
+rustc/node_modules/
+cargo/dist/
+cargo/node_modules/
+tests/*.wasm
+*.wasm
+.DS_Store
