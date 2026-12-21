@@ -1,0 +1,706 @@
+RUSTC.WASM DIAGNOSTIC REPORT
+============================
+
+For: Claude Opus — compiler implementation and debugging Test date: 2026-12-19 exaequOS instance: AAAAAAAAA
+Compiler: /usr/bin/wasm/rustc.wasm
+Runtime: wex
+Test directories:
+  /home/rust_tests/
+  /home/rust_tests/official/
+
+PURPOSE
+-------
+This report consolidates the observed results from the 20 local smoke tests and the upstream Rust test sources that were actually compiled and/or run.
+It records concrete failures, their messages, and suggested minimal code snippets to help reduce each failure to a smaller reproducer.
+
+IMPORTANT: The snippets in the "Reduction snippets" sections are proposed minimal reproducers, not independently tested results. Start with the original source file, then remove unrelated code until the same failure remains. Do not assume a proposed snippet triggers the bug until verified.
+
+SCOPE AND TEST METHODOLOGY
+-------------------------
+- 20 local smoke tests were run.
+- 100 upstream Rust test source files were collected in
+  /home/rust_tests/official/.
+- The first 10 upstream files were adapted from rust-lang/rust tests/ui
+  and run.
+- A subset of the candidate run-pass tests numbered 011–100 was run.
+  The rest have NOT been tested.
+- Upstream sources are from rust-lang/rust, branch main. Some tests rely
+  on compiletest directives, auxiliary crates, editions, feature gates,
+  or test harness behavior.
+- Compile-fail tests require checking expected diagnostics, not merely
+  checking the compiler's exit code.
+- Some combined compile-and-run commands returned exit code 0 even though
+  the runtime printed errors. Runtime stderr was therefore considered.
+- PASS means compilation and execution completed without observed errors.
+  It does not imply full semantic validation beyond the test's assertions.
+
+SUMMARY
+-------
+Local smoke tests:
+  16 PASS
+   2 functional bugs
+   2 compile failures
+
+Upstream tests actually run:
+  12 PASS:
+    5 in the first adapted batch
+    7 among the later candidate run-pass tests
+
+  Additional upstream tests produced resolver errors, compiler crashes,
+  runtime errors, or invalid WASM modules. Details follow.
+  Test 030 timed out during compilation; it has no confirmed result.
+  Test 031 was skipped because it requires aux-build.
+
+MAIN DEFECT CLUSTERS
+--------------------
+1. Name resolution and lexical scope:
+   unresolved identifiers, enum variants, tuple-struct constructors,
+   pattern bindings, generic parameters, methods, and specialized functions.
+
+2. WASM code generation / validation:
+   invalid value type 0x40, invalid fallthrough stack heights, and
+   i32/i64 call-signature mismatches.
+
+3. Compiler crashes:
+   "memory access out of bounds" on function expressions, generic blocks,
+   and generic if expressions.
+
+4. Indirect calls:
+   function pointers and closures fail with "indirect calls not yet supported".
+
+5. References and iterators:
+   mutable-reference writes produce the wrong result; iter() and closures
+   used by iterator adapters are incomplete.
+
+6. Pattern matching:
+   unsupported pattern kind 203 and missing bindings in borrowed patterns.
+
+DETAILED RESULTS — 20 LOCAL SMOKE TESTS
+---------------------------------------
+
+PASS:
+01_arithmetic.rs
+  Expected and obtained: arithmetic=42.
+02_if_else.rs
+  Expected and obtained: if=then.
+03_while.rs
+  Expected and obtained: while=3.
+04_loop_break.rs
+  Expected and obtained: loop=3.
+05_range_for.rs
+  Expected and obtained: range_for=10.
+06_array_index.rs
+  Expected and obtained: array=20.
+07_tuple.rs
+  Expected and obtained: tuple=46.
+08_function.rs
+  Expected and obtained: function=42.
+09_struct.rs
+  Expected and obtained: struct=42.
+10_impl_method.rs
+  Expected and obtained: method=40.
+11_enum_match.rs
+  Expected and obtained: enum_match=3.
+12_reference.rs
+  Expected and obtained: reference=42.
+14_generic.rs
+  Expected and obtained: generic=42.
+15_closure.rs
+  Expected and obtained: closure=42.
+16_vec.rs
+  Expected and obtained: vec_len=3 and vec_item=20.
+19_trait.rs
+  Expected and obtained: trait=42.
+
+BUG — mutable reference write:
+13_mut_reference.rs
+  Source:
+    fn main() {
+        let mut value = 10;
+        let reference = &mut value;
+        *reference += 5;
+        println!("mut_reference={}", value);
+    }
+  Expected output: mut_reference=15
+  Actual output:   mut_reference=10
+  The program compiles, but a write through &mut does not appear to update
+  the original variable.
+  Investigate reference representation, dereference assignment lowering,
+  aliasing/address calculation, and store semantics.
+
+  Reduction snippet:
+    fn main() {
+        let mut x = 10;
+        let r = &mut x;
+        *r = 15;
+        assert_eq!(x, 15);
+    }
+
+BUG — for-loop over iter():
+17_vec_iter.rs
+  Source:
+    fn main() {
+        let values = vec![1, 2, 3];
+        let mut sum = 0;
+        for value in values.iter() {
+            sum += *value;
+        }
+        println!("vec_iter={}", sum);
+    }
+  Expected output: vec_iter=6
+  Actual output:   vec_iter=0
+  Diagnostic:
+    "for loops only support range and collection iterators"
+  Investigate for-loop iterable classification, iter() method resolution,
+  iterator next/item extraction, and reference dereferencing.
+
+  Reduction snippet:
+    fn main() {
+        let v = vec![1, 2, 3];
+        let mut sum = 0;
+        for x in v.iter() {
+            sum += *x;
+        }
+        assert_eq!(sum, 6);
+    }
+
+COMPILE FAILURE — Option variants:
+18_option_match.rs
+  Source:
+    fn main() {
+        let value = Some(42);
+        let result = match value {
+            Some(n) => n,
+            None => 0,
+        };
+        println!("option={}", result);
+    }
+  Diagnostics: Some cannot be found in scope (the original report also
+  identified the Some/None resolution path as incomplete).
+  Investigate Option prelude availability, enum variant resolution,
+  and constructor/pattern handling.
+
+  Reduction snippet:
+    fn main() {
+        let x = Some(7);
+        let y = match x {
+            Some(n) => n,
+            None => 0,
+        };
+        assert_eq!(y, 7);
+    }
+
+COMPILE FAILURE — closure capture in iterator adapter:
+20_iterator_map_sum.rs
+  Source:
+    fn main() {
+        let values = vec![1, 2, 3];
+        let total: i32 = values.iter().map(|n| *n).sum();
+        println!("iterator_map_sum={}", total);
+    }
+  Diagnostic: variable n cannot be found in the map closure.
+  Investigate closure parameter binding, closure environment/capture,
+  method-call argument lowering, and iterator adapter support.
+
+  Reduction snippet:
+    fn main() {
+        let values = vec![1, 2, 3];
+        let doubled = values.iter().map(|n| *n * 2);
+        // If sum() is not yet supported, first inspect/consume the
+        // mapped iterator using the simplest supported operation.
+    }
+
+DETAILED RESULTS — FIRST 10 ADAPTED UPSTREAM TESTS
+--------------------------------------------------
+
+PASS:
+02_tuple_tup.rs
+  Compile exit 0; run exit 0.
+05_expr_scope.rs
+  Compile exit 0; run exit 0.
+07_expr_if_bot.rs
+  Compile exit 0; run exit 0; stdout: 5.
+09_binop_binops.rs
+  Compile exit 0; run exit 0. This is a reduced subset containing
+  scalar and boolean operations.
+10_moves_move_arg.rs
+  Compile exit 0; run exit 0.
+
+FAILURES:
+01_expr_copy.rs
+  A WASM file was produced, but execution exited 1 with no stdout/stderr.
+  Needs further isolation; no specific root cause established.
+
+03_cast_cast.rs
+  Compilation succeeded; execution exited 1 with no stdout/stderr.
+  Needs further isolation; no specific root cause established.
+
+04_expr_block.rs
+  Compilation succeeded, but WASM instantiation failed:
+    "invalid value type 0x40 @+1171"
+  Likely a block/result-type or control-flow code-generation issue.
+  Reduction target: nested block expressions with a value result and
+  an if/else branch returning that value.
+
+06_fn_expr_fn.rs
+  Compiler crashed:
+    "memory access out of bounds"
+  Trigger area: function expressions / function-valued expressions.
+  Reduction snippet:
+    fn main() {
+        fn ten() -> isize { 10 }
+        let f = ten;
+        assert_eq!(f(), 10);
+    }
+  Note: the later upstream test 047_block-fn.rs contains a similar shape
+  and also crashed, strengthening this area as a useful reduction target.
+
+08_match_guards.rs
+  Resolver errors: Pair and x cannot be found in scope.
+  Trigger area: struct patterns and bindings used in match guards.
+  Reduction snippet:
+    struct Pair { x: isize, y: isize }
+    fn main() {
+        let p = Pair { x: 10, y: 20 };
+        let n = match p {
+            Pair { x, y } if x == 10 && y == 20 => 1,
+            _ => 0,
+        };
+        assert_eq!(n, 1);
+    }
+
+DETAILED RESULTS — EXECUTED CANDIDATE RUN-PASS TESTS (011–100)
+-------------------------------------------------------------
+
+PASS:
+014_array_const_index-2.rs
+  Compile exit 0; run exit 0.
+019_cast-in-array-size.rs
+  Compile exit 0; run exit 0.
+032_binary-minus-without-space.rs
+  Compile exit 0; run exit 0.
+046_cast-does-fallback.rs
+  Compile exit 0; run exit 0.
+079_destructuring-struct-with-dtor-6344.rs
+  Compile exit 0; run exit 0; stdout: 0.
+087_default-type-params-well-formedness.rs
+  Compile exit 0; run exit 0.
+099_enum-discrim-range-overflow.rs
+  Compile exit 0; run exit 0.
+
+FAILURES AND LIMITATIONS:
+
+018_byte-literals.rs
+  Resolver reports "cannot find value b" for byte strings such as
+  b"a\\xF0\\t", and for another byte string occurrence.
+  Investigate lexer/parser handling of byte string and byte raw-string
+  literals, AST representation, and whether a literal is incorrectly
+  sent through identifier resolution.
+
+  Reduction snippet:
+    fn main() {
+        let a = b"abc";
+        let b = b"a\\xF0\\t";
+        assert_eq!(a[0], 97u8);
+        assert_eq!(b[1], 240u8);
+    }
+
+021_bind-field-short-with-modifiers.rs
+  Resolver error: x cannot be found for the pattern:
+    Foo { ref mut x, .. } => *x = 11
+  Investigate shorthand struct-field pattern binding with ref/ref mut,
+  and ensure the binding is inserted into the arm's scope before the
+  guard/body is resolved.
+
+  Reduction snippet:
+    struct Foo { x: isize, y: isize }
+    fn main() {
+        let mut f = Foo { x: 10, y: 0 };
+        match f {
+            Foo { ref mut x, .. } => *x = 11,
+        }
+        assert_eq!(f.x, 11);
+    }
+
+022_borrowed-ptr-pattern-2.rs
+  Compilation succeeded (WASM 1517 bytes), but instantiation failed:
+    "expected 0 elements on the stack for fallthru, found 2 @+1357"
+  Runtime also printed "undefined method: to_string" twice.
+  Two likely independent issues: invalid WASM stack/control-flow output,
+  and missing to_string method resolution.
+  Reduce the original test by removing formatting/to_string use first,
+  then isolate the borrowed pattern that still produces the invalid module.
+
+023_borrowed-ptr-pattern-3.rs
+  Compilation succeeded; runtime:
+    "unsupported match pattern kind: 203"
+  Source shape:
+    fn foo(s: &usize) -> bool {
+        match s {
+            &3 => true,
+            _ => false
+        }
+    }
+  Reduction snippet:
+    fn main() {
+        let x = 3usize;
+        let ok = match &x {
+            &3 => true,
+            _ => false,
+        };
+        assert!(ok);
+    }
+  Investigate reference patterns and match lowering.
+
+024_borrowed-ptr-pattern-infallible.rs
+  Compilation succeeded; runtime:
+    "undefined variable: x" and "undefined variable: y"
+  Source shape:
+    let (&x, &y) = (&3, &'a');
+  Investigate bindings introduced by irrefutable tuple/reference patterns.
+
+  Reduction snippet:
+    fn main() {
+        let (a, b) = (&3, &4);
+        let (&x, &y) = (a, b);
+        assert_eq!(x + y, 7);
+    }
+
+025_borrowed-ptr-pattern-option.rs
+  Compile-time resolver errors:
+    "cannot find value None"
+    "cannot find function Some"
+  Same Option/variant-resolution family as local test 18_option_match.rs.
+  Reduce with the Option snippet above before investigating borrowed forms.
+
+026_borrowed-ptr-pattern.rs
+  Compilation succeeded; runtime:
+    "unsupported match pattern kind: 203"
+  Same unsupported reference-pattern family as test 023.
+
+029_add-ref-operand-method-lookup.rs
+  Compilation succeeded, but runtime printed:
+    "undefined function: Add::add"
+  several times.
+  WASM instantiation then failed:
+    "expected 0 elements on the stack for fallthru"
+  Trigger: std::ops::Add method lookup for value/reference operand
+  combinations and operator + lowering.
+
+  Reduction snippet:
+    use std::ops::Add;
+    fn main() {
+        let x = 23i32;
+        let y = 42i32;
+        let z = Add::add(&x, &y);
+        assert_eq!(z, 65);
+    }
+  If the trait library path is not yet available, first test a local trait
+  with the same receiver/argument shape.
+
+030_augmented-assignment.rs
+  Compilation timed out / instance stopped responding.
+  No reliable compiler result. Do not classify as a confirmed compiler bug.
+
+035_binary-op-on-fn-ptr-eq.rs
+  Combined compile/run command returned exit 0, but runtime printed
+  "undefined variable: foo" twice.
+  Treat as a runtime/resolution failure, not PASS.
+  The complete source was not included in the condensed diagnostic record;
+  retrieve the source file for a precise reduction before changing code.
+
+040_as-cast-unifies-raw-pointer-and-fn-type.rs
+  Compilation succeeded (WASM 1167 bytes). Runtime:
+    "undefined variable: test"
+    "undefined function: t"
+  Then WASM validation failed:
+    "expected 0 elements on the stack for fallthru, found 1 @+1158"
+  Resolve the undefined names first; then investigate the remaining
+  invalid control-flow stack shape.
+
+046_cast-does-fallback.rs
+  PASS: compilation and execution exit 0, no stderr.
+
+047_block-fn.rs
+  Compiler crash during compilation:
+    "memory access out of bounds"
+  Source:
+    fn test_fn() {
+        fn ten() -> isize { return 10; }
+        let rs = ten;
+        assert_eq!(rs(), 10);
+    }
+  Reduction snippet:
+    fn main() {
+        fn f() -> i32 { 10 }
+        let g = f;
+        assert_eq!(g(), 10);
+    }
+  Investigate function item to function pointer conversion, local storage
+  of function values, and indirect call generation.
+
+048_block-generic.rs
+  Compiler crash during compilation:
+    "memory access out of bounds"
+  Trigger includes generic function, closure-like FnOnce bound, and
+  a block expression used as a generic value.
+  Reduction snippet:
+    fn identity_block<T: Clone>(x: T) -> T {
+        { x.clone() }
+    }
+    fn main() {
+        assert_eq!(identity_block(7i32), 7);
+    }
+  If this does not crash, add the generic FnOnce parameter from the
+  original test as the next reduction step.
+
+049_eval-order.rs
+  Resolver errors:
+    "cannot find function Wrapper in this scope"
+    "cannot find value Custom in this scope"
+  The original test uses a tuple struct Wrapper<T>, a local unit struct
+  Custom, and compound assignment evaluation-order checks.
+  Investigate tuple-struct constructor resolution and local item scope.
+
+  Reduction snippet:
+    struct Wrapper<T>(T);
+    fn main() {
+        let mut w = Wrapper(1i32);
+        w.0 += 2;
+        assert_eq!(w.0, 3);
+    }
+
+050_early-return-in-binop.rs
+  Compilation succeeded (WASM 1145 bytes), runtime:
+    "undefined function: add_with_early_return$i32"
+    "undefined function: add_with_early_return$f64"
+  Then WASM validation failed:
+    "expected 0 elements on the stack for fallthru, found 2"
+  Trigger: generic function monomorphization combined with return inside
+  the right-hand operand of a binary expression.
+
+  Reduction snippet:
+    fn add<T: Copy>(x: T) -> T {
+        x + { return x }
+    }
+    fn main() {
+        let _ = add(4i32);
+    }
+  The exact original also has an Add trait bound; preserve that bound
+  when reducing if the minimal version does not reproduce the failure.
+
+051_if-generic.rs
+  Compiler crash during compilation:
+    "memory access out of bounds"
+  Trigger: generic function containing an if expression whose branches
+  produce T, plus a generic FnOnce comparison callback.
+  Reduction snippet:
+    fn choose<T: Clone>(a: T, b: T) -> T {
+        if true { a.clone() } else { b }
+    }
+    fn main() {
+        assert_eq!(choose(1i32, 2i32), 1);
+    }
+
+052_if-panic-all.rs
+  Compilation succeeded (WASM 1152 bytes), but instantiation failed:
+    "invalid value type 0x40 @+1119"
+  Investigate block/if result types and unreachable/panic branches.
+  Reduce by keeping only the smallest if expression and panic branch
+  from the original source.
+
+060_dyn-fn-alignment.rs
+  Compilation succeeded (WASM 1343 bytes), runtime:
+    "indirect calls not yet supported"
+  Trigger: Box<dyn FnOnce()> closure invocation.
+  Reduction snippet:
+    fn call_once(f: Box<dyn FnOnce() -> i32>) -> i32 {
+        f()
+    }
+    fn main() {
+        let f = Box::new(|| 42);
+        assert_eq!(call_once(f), 42);
+    }
+  Investigate trait-object call dispatch, closure call ABI, and WASM
+  call_indirect/table support.
+
+066_aggregate-array-eq.rs
+  Compile-time resolver error includes:
+    "cannot find value const_array_match in this scope"
+  Other resolver errors were also reported.
+  The complete stderr was truncated in the condensed log. Retrieve the
+  source and isolate the const-array comparison/match expression before
+  diagnosing the precise cause.
+
+069_closure-in-match-guard.rs
+  Combined command returned exit 0, but runtime printed:
+    "indirect calls not yet supported"
+  Not a PASS. Likely closure call in a match guard.
+  Reduction snippet:
+    fn main() {
+        let check = |x: i32| x > 0;
+        let result = match 1 {
+            n if check(n) => true,
+            _ => false,
+        };
+        assert!(result);
+    }
+
+074_basic-newtype-pattern.rs
+  Resolver error:
+    "cannot find function Counter in this scope"
+  Trigger: tuple-struct constructor in expression and destructuring pattern.
+  Reduction snippet:
+    struct Counter(i32);
+    fn main() {
+        let c = Counter(42);
+        let Counter(n) = c;
+        assert_eq!(n, 42);
+    }
+
+078_destructuring-struct-type-inference-8783.rs
+  Resolver error:
+    "cannot find type T in this scope" in:
+    impl<T: Default> Default for Y<T> {
+        fn default() -> Y<T> { ... }
+    }
+  The source declares struct Y<T> and a generic Default impl.
+  Investigate generic parameter scope propagation into impl methods,
+  return types, and associated trait implementations.
+
+  Reduction snippet:
+    struct Y<T> { y: T }
+    impl<T: Default> Default for Y<T> {
+        fn default() -> Y<T> {
+            Y { y: T::default() }
+        }
+    }
+
+080_field-destruction-order.rs
+  Resolver errors:
+    "cannot find value A in this scope"
+    "cannot find value B in this scope"
+  At an expression shaped like:
+    let _c = C { a: A, b: B };
+  The complete source context should be inspected to identify whether
+  A and B are unit-struct constructors, constants, or local values.
+  Investigate item/value namespace and constructor resolution.
+
+083_autobind.rs
+  Compilation succeeded (WASM 1629 bytes), but runtime reported multiple
+  unresolved symbols, including:
+    "undefined variable: f"
+    "undefined function: act"
+    "undefined method: to_string"
+    "undefined function: f1"
+  Full stderr was not retained in the condensed log. Re-read the source
+  and rerun with stderr capture before attempting a targeted fix.
+
+087_default-type-params-well-formedness.rs
+  PASS: compilation and execution exit 0.
+
+088_empty-generic-brackets-equiv.rs
+  Resolver error:
+    "cannot find value S in this scope" at two occurrences.
+  Investigate the original source's type/value namespace and syntax for
+  empty generic argument lists. Re-read the source before reducing.
+
+096_enum-clike-ffi-as-int.rs
+  Compilation succeeded (WASM 1319 bytes), runtime:
+    "undefined variable: foo"
+    "undefined function: std::mem::transmute"
+    "undefined function: f"
+  WASM validation then failed:
+    "call[0] expected type i32, found local.get of type i64 @+610"
+  Investigate extern "C" function item resolution, transmute/intrinsics,
+  enum representation, and ABI/signature consistency.
+  Reduction snippet (first isolate enum representation, without FFI):
+    #[repr(u32)]
+    enum E { A = 0, B = 23 }
+    fn main() {
+        let x = E::B as u32;
+        assert_eq!(x, 23);
+    }
+  Then add the extern function pointer and transmute portions separately.
+
+098_enum-discrim-manual-sizing.rs
+  Compilation succeeded (WASM 3356 bytes), runtime repeatedly reported:
+    "undefined function: std::mem::size_of"
+  Investigate intrinsic/prelude support and compile-time size evaluation.
+  Reduction snippet:
+    enum E { A = 0u8, B = 1u8 }
+    fn main() {
+        let _n = std::mem::size_of::<E>();
+    }
+  If generic intrinsic syntax is not yet supported, reduce to a direct
+  sizeof/layout query using the compiler's supported syntax.
+
+099_enum-discrim-range-overflow.rs
+  PASS: compilation and execution exit 0.
+
+UNTESTED FILES AND HARNESS LIMITATIONS
+--------------------------------------
+All 100 source files are present in /home/rust_tests/official/, but file presence does not mean they were tested.
+
+Notable requirements identified in CLASSIFICATION.txt:
+- 016 and 017: needs-unwind and needs-threads.
+- 031, 075, 076: aux-build.
+- 015 and 062: run-fail / needs-subprocess.
+- 041, 042, 055, 056, 065, 070, 071: check-pass with edition/revision/
+  crate-type or other directives.
+- Compile-fail cases require matching expected compiletest diagnostics.
+- 028 requires edition 2024 and feature exhaustive_patterns.
+- 094 is check-pass with an expected warning.
+Do not classify unrun files as compiler failures or passes.
+
+RECOMMENDED DEBUGGING ORDER
+---------------------------
+1. Resolver and scopes:
+   Start with the smallest local reproducers for Some/None, pattern
+   bindings, tuple-struct constructors, generic parameters, and closure
+   parameters. Check namespace separation (type/value/constructor),
+   scope creation, binding insertion before guard/body analysis, and
+   closure parameter environments.
+
+2. Reference semantics and iteration:
+   Fix the incorrect mutable-reference store first. Then isolate iter()
+   and closure parameter binding separately; do not debug map/sum as one
+   monolithic feature.
+
+3. WASM validation:
+   Run a WASM validator on each generated module. Separate resolver errors
+   from backend errors. Check block result types, branch stack heights,
+   unreachable paths, and call signatures.
+   Key errors:
+     invalid value type 0x40
+     expected 0 elements on the stack for fallthru, found 1 or 2
+     expected type i32, found i64
+
+4. Compiler crashes:
+   Reduce 06_fn_expr_fn, 047_block-fn, 048_block-generic, and 051_if-generic
+   independently. Add a compiler-side panic/backtrace or structured trace
+   if possible. Check generic type tables, function-item lowering, and
+   block/if expression typing.
+
+5. Indirect calls:
+   Implement and test function-pointer calls and closure calls separately,
+   then trait-object dispatch. Check WASM call_indirect and table signatures.
+
+REPRODUCTION COMMAND
+--------------------
+Run from /home/rust_tests/official/:
+
+  wex --dir . /usr/bin/wasm/rustc.wasm TEST.rs -o TEST.wasm
+  wex --dir . TEST.wasm
+
+For example:
+
+  wex --dir . /usr/bin/wasm/rustc.wasm 047_block-fn.rs -o 047_block-fn.wasm
+  wex --dir . 047_block-fn.wasm
+
+The source and generated .wasm files are kept together when compilation succeeds. The 20 local smoke tests are in /home/rust_tests/.
+
+FINAL NOTE
+----------
+This is an empirical report of the current implementation's behavior.
+The root causes suggested above are hypotheses, not proven internal diagnoses. The reduction snippets are starting points for minimizing the original failures; verify each one before treating it as a regression test. Preserve the original upstream files as the source of truth.

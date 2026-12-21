@@ -25,8 +25,8 @@ import {
   ND_TRY_EXPR, ND_MACRO_CALL, ND_PAREN_EXPR, ND_UNSAFE_EXPR,
   Stmt, LetStmt, ExprStmt, ItemStmt,
   ND_LET_STMT, ND_EXPR_STMT, ND_ITEM_STMT,
-  PatNode, IdentPat, TuplePat, StructPat, TupleStructPat, StructFieldPat,
-  ND_IDENT_PAT, ND_TUPLE_PAT, ND_STRUCT_PAT, ND_TUPLE_STRUCT_PAT,
+  PatNode, IdentPat, TuplePat, StructPat, TupleStructPat, StructFieldPat, RefPat,
+  ND_IDENT_PAT, ND_TUPLE_PAT, ND_STRUCT_PAT, ND_TUPLE_STRUCT_PAT, ND_REF_PAT,
   TypeNode, PathType, RefType, SliceType, ArrayType, TupleType,
   ND_PATH_TYPE, ND_REF_TYPE, ND_SLICE_TYPE, ND_ARRAY_TYPE, ND_TUPLE_TYPE,
   UseTree, USE_NESTED, USE_GLOB,
@@ -131,6 +131,16 @@ export class Resolver {
     // Initialize built-in function-like names
     const bfns: string[] = ["drop", "std::mem::drop"];
     for (let i = 0; i < bfns.length; i++) this.builtinFns.add(bfns[i]);
+
+    // Built-in Option enum (prelude)
+    const optVars = new Array<string>();
+    optVars.push("None");
+    optVars.push("Some");
+    this.enums.set("Option", optVars);
+    this.variantToEnum.set("None", "Option");
+    this.variantToEnum.set("Some", "Option");
+    this.variantArity.set("Option::None", 0);
+    this.variantArity.set("Option::Some", 1);
   }
 
   // ── Entry point ──────────────────────────────────────────────────────────
@@ -175,6 +185,14 @@ export class Resolver {
           fields.push(s.fields[i].name);
         }
         this.structs.set(s.name, fields);
+        // Tuple structs are callable constructors: Counter(42)
+        if (s.isTuple) {
+          this.functions.set(s.name, new FnInfo(s.fields.length, s.generics.hasTypeParams()));
+        }
+        // Unit structs (no fields, not tuple) are usable as values
+        if (!s.isTuple && s.fields.length == 0) {
+          this.constants.add(s.name);
+        }
         break;
       }
       case ND_ENUM_ITEM: {
@@ -380,6 +398,15 @@ export class Resolver {
       }
       case ND_IMPL_ITEM: {
         const impl_ = node as ImplItem;
+        // Register impl-level type params as known type names
+        const implTypeParams = new Array<string>();
+        for (let gi = 0; gi < impl_.generics.params.length; gi++) {
+          const gp = impl_.generics.params[gi];
+          if (!gp.isLifetime) {
+            implTypeParams.push(gp.name);
+            this.typeNames.add(gp.name);
+          }
+        }
         for (let i = 0; i < impl_.items.length; i++) {
           if (impl_.items[i].nd == ND_FN_ITEM) {
             const fn_ = impl_.items[i] as FnItem;
@@ -397,6 +424,10 @@ export class Resolver {
             if (fn_.retType != null) this.checkType(fn_.retType!);
             this.resolveBlock(fn_.body!, scope);
           }
+        }
+        // Unregister impl-level type params
+        for (let gi = 0; gi < implTypeParams.length; gi++) {
+          this.typeNames.delete(implTypeParams[gi]);
         }
         break;
       }
@@ -767,6 +798,9 @@ export class Resolver {
     for (let i = 0; i < block.stmts.length; i++) {
       this.resolveStmt(block.stmts[i], scope);
     }
+    if (block.tailExpr != null) {
+      this.resolveExpr(block.tailExpr!, scope);
+    }
   }
 
   private resolveStmt(stmt: Stmt, scope: RScope): void {
@@ -817,6 +851,11 @@ export class Resolver {
       case ND_TUPLE_STRUCT_PAT: {
         const tsp = pat as TupleStructPat;
         for (let i = 0; i < tsp.elems.length; i++) this.defineFromPat(tsp.elems[i], scope);
+        break;
+      }
+      case ND_REF_PAT: {
+        const rp = pat as RefPat;
+        this.defineFromPat(rp.inner, scope);
         break;
       }
       default:

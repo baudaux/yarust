@@ -1725,7 +1725,7 @@ export class Parser {
       this.expect(TK_OR);
       while (!this.at(TK_OR) && !this.at(TK_EOF)) {
         const pLo = this.span();
-        const pat = this.parsePattern();
+        const pat = this.parseSinglePattern();
         const cp = new ClosureParam(pat, pLo);
         if (this.eat(TK_COLON)) cp.ty = this.parseType();
         params.push(cp);
@@ -2027,6 +2027,17 @@ export class Parser {
           this.bump();
           break;
         }
+        // Handle ref/ref mut/mut modifiers before field name
+        let fIsRef = false;
+        let fIsMut = false;
+        if (this.at(TK_REF)) {
+          fIsRef = true;
+          this.bump();
+        }
+        if (this.at(TK_MUT)) {
+          fIsMut = true;
+          this.bump();
+        }
         const fName = this.cur().text;
         const fSpan = this.span();
         this.bump();
@@ -2034,8 +2045,11 @@ export class Parser {
           const fPat = this.parsePattern();
           sp.fields.push(new StructFieldPat(fName, fPat, fSpan));
         } else {
-          // Shorthand: { x } means { x: x }
-          sp.fields.push(new StructFieldPat(fName, new IdentPat(fName, fSpan), fSpan));
+          // Shorthand: { x } or { ref mut x } means { x: x }
+          const ip = new IdentPat(fName, fSpan);
+          ip.isRef = fIsRef;
+          ip.isMut = fIsMut;
+          sp.fields.push(new StructFieldPat(fName, ip, fSpan));
         }
         if (!this.eat(TK_COMMA)) break;
       }

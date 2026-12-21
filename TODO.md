@@ -157,8 +157,8 @@
   - hashmap.rs — `HashMap::new()`, `.insert()`, `.get()`, `.contains_key()`, `.len()`, update
   - hashmap2.rs — `.remove()`, len after remove, key absence check
 
-- [x] Vec `.pop()`, `.is_empty()`
-  - vec3.rs — pop returns last element, pop on empty returns 0, is_empty check
+- [x] Vec `.pop()` returns `Option<T>` (heap-allocated `[tag, payload]`), `.is_empty()`
+  - vec3.rs — pop with `while let Some(val)` and `match`, is_empty check
 
 - [x] Error handling (`?` operator)
   - try_op.rs — `divide(a, b)?`, nested `?`, early return on Err, Ok propagation
@@ -196,6 +196,34 @@
 
 - [x] Capturing closures — heap-allocated env `[table_idx, cap0, cap1, ...]`
   - closure_capture.rs — single/multiple captures, fold with capture
+
+- [x] Function pointers (`fn(T) -> U` params, `call_indirect` without closure env)
+  - Function names as values emit WASM table indices
+  - `fn(T) -> U` type syntax in `resolveTypeSyntax`
+  - `isFnPtr` flag distinguishes plain fn pointers from closure env pointers
+  - closure_arg.rs — `fn apply(f: fn(i32) -> i32, x: i32)`, plain fn pointer call
+  - fn_ptr_higher.rs — higher-order fn pointer passing
+  - fn_ptr_eq.rs — fn pointer result equality
+
+- [x] `while let Some(x) = expr` with `ND_TUPLE_STRUCT_PAT` handling
+  - Resolves `Some`/`None` and enum variant discriminants
+  - Loads tag from offset 0, breaks on mismatch, binds payload fields
+  - while_let_option.rs — `while let Some(top) = stack.pop()` summing `vec![1,2,3]` → 6
+
+- [x] Built-in trait qualified calls: `Add::add(&x, &y)`, `Sub::sub`, `Mul::mul`, `Div::div`, `Rem::rem`
+  - Auto-deref `&x` reference args for primitive types
+  - trait_add.rs — `Add::add(&x, &y)` → 65
+
+- [x] Intrinsics: `std::mem::transmute` (identity for same-size types)
+  - transmute.rs — `transmute(Color::Red)` → 23
+  - enum_transmute.rs — `transmute(Foo::C)` → 2
+
+- [x] Raw pointer type syntax (`*const T`, `*mut T`) in `resolveTypeSyntax`
+  - fn_as_ptr.rs — fn-as-value with call
+
+- [x] `std::mem::size_of::<T>()` for structs, enums, nested structs
+  - size_of_struct.rs — `Point`(8), `Wrapper`(4), `Tri`(12), `Color` enum(4)
+  - size_of_nested.rs — `Point`(8), `Rect` with nested `Point`(16)
 
 - [x] Vec iterator methods: `.iter().for_each()`, `.iter().fold()`, `.iter().map().collect()`, `.iter().filter().collect()`
   - vec_iter.rs — for_each, fold, map+collect, filter+collect
@@ -381,6 +409,13 @@
   - derive_debug.rs — `{:?}` prints struct fields
   - derive_clone.rs — clone creates independent copy
   - derive_copy.rs — Copy struct usable after pass-by-value
+
+- [x] Byte string literals (`b"..."`) and byte string indexing
+  - byte_string.rs — `b"hello"[1]` → 101
+
+- [x] Integer `.to_string()` method (via `__itoa` + heap `String` allocation)
+  - to_string.rs — `42.to_string()` → "42"
+  - autobind.rs — `x.to_string()` with println
 
 ## In Progress / Next
 

@@ -28,6 +28,7 @@
       "process=wasi_process",
       "Date=wasi_Date"
     ],
-    "runtime": "stub"
+    "runtime": "stub",
+    "exportStart": "_start"
   }
 }

@@ -34,9 +34,9 @@ import {
   ND_LET_STMT, ND_EXPR_STMT, ND_ITEM_STMT,
   Generics,
   FnParam, PatNode, IdentPat, MatchArm, LitPat, WildcardPat, PathPat, TuplePat, OrPat, RangePat,
-  StructPat, StructFieldPat, TupleStructPat,
+  StructPat, StructFieldPat, TupleStructPat, RefPat,
   ND_IDENT_PAT, ND_WILDCARD_PAT, ND_LIT_PAT, ND_PATH_PAT, ND_TUPLE_PAT, ND_OR_PAT, ND_RANGE_PAT,
-  ND_STRUCT_PAT, ND_TUPLE_STRUCT_PAT,
+  ND_STRUCT_PAT, ND_TUPLE_STRUCT_PAT, ND_REF_PAT,
   PathType, RefType, SliceType, ArrayType, TupleType, FnType,
   InferType, NeverType, PtrType, TypeNode, PathSegment, ImplTraitType,
   ND_PATH_TYPE, ND_REF_TYPE, ND_SLICE_TYPE, ND_ARRAY_TYPE,
@@ -62,19 +62,23 @@ class Local {
   wasmIdx: i32;
   ty: Ty;
   structType: string;  // struct type name (empty if not a struct)
+  isFnPtr: bool;       // true if this local holds a plain fn pointer (table index)
   constructor(name: string, wasmIdx: i32, ty: Ty) {
     this.name = name; this.wasmIdx = wasmIdx; this.ty = ty;
     this.structType = "";
+    this.isFnPtr = false;
   }
 }
 
 class Scope {
   locals: Map<string, Local>;
   closures: Map<string, ClosureExpr>;
+  fnAliases: Map<string, string>;
   parent: Scope | null;
   constructor(parent: Scope | null) {
     this.locals = new Map<string, Local>();
     this.closures = new Map<string, ClosureExpr>();
+    this.fnAliases = new Map<string, string>();
     this.parent = parent;
   }
 
@@ -88,14 +92,26 @@ class Scope {
     return null;
   }
 
+  defineFnAlias(alias: string, fnName: string): void {
+    this.fnAliases.set(alias, fnName);
+  }
+
+  lookupFnAlias(name: string): string | null {
+    if (this.fnAliases.has(name)) return this.fnAliases.get(name);
+    if (this.parent != null) return this.parent!.lookupFnAlias(name);
+    return null;
+  }
+
   lookup(name: string): Local | null {
     if (this.locals.has(name)) return this.locals.get(name);
     if (this.parent != null) return this.parent!.lookup(name);
     return null;
   }
 
-  define(name: string, wasmIdx: i32, ty: Ty): void {
-    this.locals.set(name, new Local(name, wasmIdx, ty));
+  define(name: string, wasmIdx: i32, ty: Ty): Local {
+    const local = new Local(name, wasmIdx, ty);
+    this.locals.set(name, local);
+    return local;
   }
 
   defineWithStructType(name: string, wasmIdx: i32, ty: Ty, structType: string): void {
@@ -203,6 +219,13 @@ export class Codegen {
   // Copy types: set of struct names that derive/implement Copy
   copyTypes: Set<string>;
 
+  // Locals promoted to memory (for &mut of primitives):
+  // variable name -> wasm local holding heap pointer
+  promotedLocals: Map<string, i32>;
+
+  // Function table indices: function name -> table index (for call_indirect)
+  funcTableIndices: Map<string, i32>;
+
   constructor() {
     this.mod = new WasmModule();
     this.tyCtx = new TyCtx();
@@ -234,6 +257,8 @@ export class Codegen {
     this.opTraitImpls = new Set<string>();
     this.dropTypes = new Set<string>();
     this.copyTypes = new Set<string>();
+    this.promotedLocals = new Map<string, i32>();
+    this.funcTableIndices = new Map<string, i32>();
   }
 
   // ── Entry point ─────────────────────────────────────────────────────────
@@ -248,6 +273,19 @@ export class Codegen {
     this.emitBuiltinFtoa();
     this.emitBuiltinAlloc();
     this.emitBuiltinStrOps();
+
+    // Register built-in Option<T> enum: None(tag=0), Some(T)(tag=1)
+    // Size = 8: 4 bytes tag + 4 bytes data
+    if (this.tyCtx.findEnum("Option") == null) {
+      const optEd = this.tyCtx.addEnum("Option");
+      const noneVd = new VariantDef("None", 0);
+      optEd.variants.push(noneVd);
+      const someVd = new VariantDef("Some", 1);
+      someVd.fields.push(new FieldDef("0", I32_TY));
+      optEd.variants.push(someVd);
+      optEd.size = 8;
+      optEd.align = 4;
+    }
 
     // First pass: collect all definitions
     this.collectDefs(crate);
@@ -333,6 +371,15 @@ export class Codegen {
     }
   }
 
+  private collectBlockItems(block: BlockExpr): void {
+    for (let i = 0; i < block.stmts.length; i++) {
+      const stmt = block.stmts[i];
+      if (stmt.nd == ND_ITEM_STMT) {
+        this.collectItem((stmt as ItemStmt).item);
+      }
+    }
+  }
+
   private collectItem(node: AstNode): void {
     switch (node.nd) {
       case ND_FN_ITEM: {
@@ -350,6 +397,10 @@ export class Codegen {
         }
         const ret = fn_.retType != null ? this.resolveTypeSyntax(fn_.retType!) : UNIT_TY;
         this.tyCtx.addFn(qualName, params, ret);
+        // Collect nested items from function body
+        if (fn_.body != null) {
+          this.collectBlockItems(fn_.body!);
+        }
         break;
       }
       case ND_STRUCT_ITEM: {
@@ -512,6 +563,12 @@ export class Codegen {
     }
     if (init!.nd == ND_CALL_EXPR) {
       const ce = init! as CallExpr;
+      // Tuple struct constructor: Wrapper(1)
+      if (ce.callee.nd == ND_IDENT_EXPR) {
+        const calleeName = (ce.callee as IdentExpr).name;
+        const sd = this.tyCtx.findStruct(calleeName);
+        if (sd != null && sd!.fields.length > 0) return calleeName;
+      }
       if (ce.callee.nd == ND_PATH_EXPR) {
         const pe = ce.callee as PathExpr;
         if (pe.segments.length >= 2) {
@@ -677,6 +734,20 @@ export class Codegen {
         }
         return new TupleTy(elems);
       }
+      case ND_FN_TYPE: {
+        const ft = node as FnType;
+        const params = new Array<Ty>();
+        for (let i = 0; i < ft.paramTypes.length; i++) {
+          params.push(this.resolveTypeSyntax(ft.paramTypes[i]));
+        }
+        const ret = ft.retType != null ? this.resolveTypeSyntax(ft.retType!) : UNIT_TY;
+        return new FnTy(params, ret);
+      }
+      case ND_PTR_TYPE: {
+        const ptNode = node as PtrType;
+        const inner = this.resolveTypeSyntax(ptNode.inner);
+        return new RefTy(inner, ptNode.isMut); // treat raw pointer as ref for WASM
+      }
       case ND_NEVER_TYPE: return NEVER_TY;
       case ND_INFER_TYPE: return I32_TY; // default inference to i32 for now
       default: return ERROR_TY;
@@ -703,6 +774,30 @@ export class Codegen {
         return WT_VOID;
       default:
         return WT_I32;
+    }
+  }
+
+  private sizeOfTy(ty: Ty): i32 {
+    switch (ty.kind) {
+      case TY_BOOL: case TY_I8: case TY_U8: return 1;
+      case TY_I16: case TY_U16: return 2;
+      case TY_I32: case TY_U32: case TY_F32:
+      case TY_ISIZE: case TY_USIZE:
+        return 4;
+      case TY_I64: case TY_U64: case TY_F64: return 8;
+      case TY_REF: case TY_PTR: return 4; // WASM32
+      case TY_UNIT: return 0;
+      case TY_STRUCT: {
+        const sd = this.tyCtx.findStruct((ty as StructTy).name);
+        if (sd != null) return sd!.size;
+        return 0;
+      }
+      case TY_ENUM: {
+        const ed = this.tyCtx.findEnum((ty as EnumTy).name);
+        if (ed != null) return ed!.size;
+        return 0;
+      }
+      default: return 4;
     }
   }
 
@@ -816,6 +911,10 @@ export class Codegen {
   private genFn(fn_: FnItem): void {
     if (fn_.body == null) return;
 
+    // Save outer function context (for nested function definitions)
+    const outerFunc = this.curFunc;
+    const outerNextLocal = this.nextLocal;
+
     // Build WASM function
     const paramTypes = new Array<i32>();
     for (let i = 0; i < fn_.params.length; i++) {
@@ -839,7 +938,8 @@ export class Codegen {
       const ty = this.resolveTypeSyntax(p.ty);
       // Extract name from pattern — simple ident only for now
       const name = this.patName(p.pat);
-      this.scope.define(name, i, ty);
+      const local = this.scope.define(name, i, ty);
+      if (ty.kind == TY_FN && p.ty.nd == ND_FN_TYPE) local.isFnPtr = true;
     }
 
     // Generate body
@@ -855,7 +955,10 @@ export class Codegen {
     }
 
     this.scope = prevScope;
-    this.curFunc = null;
+
+    // Restore outer function context
+    this.curFunc = outerFunc;
+    this.nextLocal = outerNextLocal;
   }
 
   private genImpl(impl_: ImplItem): void {
@@ -959,8 +1062,11 @@ export class Codegen {
   }
 
   private patName(pat: PatNode): string {
-    if (pat.nd == 200) { // ND_IDENT_PAT
+    if (pat.nd == ND_IDENT_PAT) {
       return (pat as IdentPat).name;
+    }
+    if (pat.nd == ND_REF_PAT) {
+      return this.patName((pat as RefPat).inner);
     }
     return "_";
   }
@@ -1031,6 +1137,9 @@ export class Codegen {
             this.scope.define(elemName, elemIdx, I32_TY);
             f.emitLocalGet(tmpLocal);
             f.emitI32Load(2, ei * 4);
+            if (tp.elems[ei].nd == ND_REF_PAT) {
+              f.emitI32Load(2, 0); // dereference the pointer
+            }
             f.emitLocalSet(elemIdx);
           }
         } else if (ls.pat.nd == ND_STRUCT_PAT && ls.init != null) {
@@ -1063,10 +1172,56 @@ export class Codegen {
               }
             }
           }
+        } else if (ls.pat.nd == ND_TUPLE_STRUCT_PAT && ls.init != null) {
+          // Tuple struct destructuring: let Counter(n) = expr;
+          const tsp = ls.pat as TupleStructPat;
+          const f = this.curFunc!;
+          let tsName = "";
+          if (tsp.path.length >= 1) tsName = tsp.path[tsp.path.length - 1].name;
+          const sd = this.tyCtx.findStruct(tsName);
+          if (sd != null) {
+            this.genExpr(ls.init!);
+            const tmpLocal = f.addLocal(WT_I32);
+            f.emitLocalSet(tmpLocal);
+            for (let fi = 0; fi < tsp.elems.length && fi < sd!.fields.length; fi++) {
+              const ep = tsp.elems[fi];
+              if (ep.nd == ND_IDENT_PAT) {
+                const bindName = (ep as IdentPat).name;
+                if (bindName != "_") {
+                  const local = f.addLocal(WT_I32);
+                  f.emitLocalGet(tmpLocal);
+                  this.emitTypedLoad(f, sd!.fields[fi].ty, 2, sd!.fields[fi].offset);
+                  f.emitLocalSet(local);
+                  this.scope.define(bindName, local, sd!.fields[fi].ty);
+                }
+              }
+            }
+          }
         } else if (ls.init != null && ls.init!.nd == ND_CLOSURE_EXPR) {
           // Store closure for inline expansion when called
           const name = this.patName(ls.pat);
           this.scope.defineClosure(name, ls.init! as ClosureExpr);
+        } else if (ls.init != null && ls.init!.nd == ND_IDENT_EXPR) {
+          // Check if RHS is a function name: let f = ten;
+          const rhsName = (ls.init! as IdentExpr).name;
+          const rhsFnIdx = this.mod.findFunc(rhsName);
+          if (rhsFnIdx >= 0) {
+            const lhsName = this.patName(ls.pat);
+            this.scope.defineFnAlias(lhsName, rhsName);
+          } else if (this.genericFns.has(rhsName)) {
+            const lhsName = this.patName(ls.pat);
+            this.scope.defineFnAlias(lhsName, rhsName);
+          } else {
+            // Not a function, treat as normal variable
+            const ty = this.inferExprType(ls.init!);
+            let wasmTy = this.tyToWasm(ty);
+            if (wasmTy == WT_VOID) wasmTy = WT_I32;
+            const idx = this.curFunc!.addLocal(wasmTy);
+            const name = this.patName(ls.pat);
+            this.scope.define(name, idx, ty);
+            this.genExpr(ls.init!);
+            this.curFunc!.emitLocalSet(idx);
+          }
         } else {
           let ty: Ty;
           if (ls.ty != null) {
@@ -1076,7 +1231,8 @@ export class Codegen {
           } else {
             ty = I32_TY;
           }
-          const wasmTy = this.tyToWasm(ty);
+          let wasmTy = this.tyToWasm(ty);
+          if (wasmTy == WT_VOID) wasmTy = WT_I32; // locals cannot be void
           const idx = this.curFunc!.addLocal(wasmTy);
           const name = this.patName(ls.pat);
           // Detect struct type for Drop support
@@ -1238,7 +1394,10 @@ export class Codegen {
   private internString(raw: string): StringLit {
     // Strip quotes from string literal
     let content = raw;
-    if (content.length >= 2 && content.charCodeAt(0) == 34) {
+    // Strip b"..." byte string prefix
+    if (content.length >= 3 && content.charCodeAt(0) == 98 && content.charCodeAt(1) == 34) {
+      content = content.substring(2, content.length - 1);
+    } else if (content.length >= 2 && content.charCodeAt(0) == 34) {
       content = content.substring(1, content.length - 1);
     }
     // Process escape sequences
@@ -1308,6 +1467,12 @@ export class Codegen {
   // ── Identifier ──────────────────────────────────────────────────────────
 
   private genIdent(ident: IdentExpr): void {
+    // If this local was promoted to memory (via &mut), load from heap
+    if (this.promotedLocals.has(ident.name)) {
+      this.curFunc!.emitLocalGet(this.promotedLocals.get(ident.name));
+      this.curFunc!.emitI32Load(2, 0);
+      return;
+    }
     const local = this.scope.lookup(ident.name);
     if (local != null) {
       this.curFunc!.emitLocalGet(local!.wasmIdx);
@@ -1325,8 +1490,23 @@ export class Codegen {
           this.curFunc!.emitI32Const(evr!.vd.tag);
         }
       } else {
-        this.errors.push("undefined variable: " + ident.name);
-        this.curFunc!.emitI32Const(0);
+        // Check for unit struct value (struct A;)
+        const usd = this.tyCtx.findStruct(ident.name);
+        if (usd != null && usd!.fields.length == 0) {
+          this.curFunc!.emitI32Const(0); // unit struct value
+        } else {
+          // Check for function name used as a value (fn pointer)
+          const fnIdx = this.mod.findFunc(ident.name);
+          const fnIdx2 = fnIdx < 0 ? this.mod.findFunc(this.modulePrefix + ident.name) : fnIdx;
+          if (fnIdx2 >= 0) {
+            const fnName = fnIdx >= 0 ? ident.name : this.modulePrefix + ident.name;
+            const tableIdx = this.getOrAddTableIndex(fnName);
+            this.curFunc!.emitI32Const(tableIdx);
+          } else {
+            this.errors.push("undefined variable: " + ident.name);
+            this.curFunc!.emitI32Const(0);
+          }
+        }
       }
     }
   }
@@ -1617,6 +1797,47 @@ export class Codegen {
   // ── Function call ───────────────────────────────────────────────────────
 
   private genCall(call: CallExpr): void {
+    const f = this.curFunc!;
+
+    // Built-in std::mem::size_of::<T>() and mem::size_of::<T>()
+    if (call.callee.nd == ND_PATH_EXPR) {
+      const peSz = call.callee as PathExpr;
+      const szLen = peSz.segments.length;
+      let isSizeOf = false;
+      if (szLen == 3 && peSz.segments[0].name == "std" &&
+          peSz.segments[1].name == "mem" && peSz.segments[2].name == "size_of") {
+        isSizeOf = true;
+      } else if (szLen == 2 && peSz.segments[0].name == "mem" &&
+                 peSz.segments[1].name == "size_of") {
+        isSizeOf = true;
+      }
+      if (isSizeOf && call.args.length == 0) {
+        const lastSeg = peSz.segments[szLen - 1];
+        if (lastSeg.typeArgs.length > 0) {
+          const ty = this.resolveTypeSyntax(lastSeg.typeArgs[0]);
+          f.emitI32Const(this.sizeOfTy(ty));
+        } else {
+          f.emitI32Const(0);
+        }
+        return;
+      }
+    }
+
+    // Built-in std::mem::transmute — identity for same-size types
+    if (call.callee.nd == ND_PATH_EXPR) {
+      const peTm = call.callee as PathExpr;
+      const tmLen = peTm.segments.length;
+      if (tmLen >= 2 && call.args.length == 1) {
+        const tmMod = tmLen == 3 ? peTm.segments[0].name : "";
+        const tmNs = peTm.segments[tmLen - 2].name;
+        const tmFn = peTm.segments[tmLen - 1].name;
+        if (tmFn == "transmute" && (tmNs == "mem" || (tmMod == "std" && tmNs == "mem"))) {
+          this.genExpr(call.args[0]);
+          return;
+        }
+      }
+    }
+
     // Built-in String::from("literal") and String::new()
     if (call.callee.nd == ND_PATH_EXPR) {
       const pe = call.callee as PathExpr;
@@ -1684,7 +1905,17 @@ export class Codegen {
       }
     }
 
-    // Check if callee is a closure variable
+    // Check for tuple struct constructor: Counter(42)
+    if (call.callee.nd == ND_IDENT_EXPR) {
+      const tsName = (call.callee as IdentExpr).name;
+      const sd = this.tyCtx.findStruct(tsName);
+      if (sd != null && sd!.fields.length > 0) {
+        this.genTupleStructAlloc(sd!, call.args);
+        return;
+      }
+    }
+
+    // Check if callee is a closure variable or function alias
     if (call.callee.nd == ND_IDENT_EXPR) {
       const clName = (call.callee as IdentExpr).name;
       const cl = this.scope.lookupClosure(clName);
@@ -1692,11 +1923,64 @@ export class Codegen {
         this.genClosureCall(cl!, call.args);
         return;
       }
+      // Check if callee is a function alias: let f = ten; f()
+      const fnAlias = this.scope.lookupFnAlias(clName);
+      if (fnAlias != null) {
+        // Rewrite callee to the aliased function name and recurse
+        const aliasedCall = new CallExpr(
+          new IdentExpr(fnAlias!, call.callee.span),
+          call.span
+        );
+        for (let ai = 0; ai < call.args.length; ai++) {
+          aliasedCall.args.push(call.args[ai]);
+        }
+        this.genCall(aliasedCall);
+        return;
+      }
       // Check if callee is a FnTy-typed local → call_indirect
       const local = this.scope.lookup(clName);
       if (local != null && local!.ty.kind == TY_FN) {
-        this.genIndirectCall(local!, call.args, local!.ty as FnTy);
+        if (local!.isFnPtr) {
+          this.genFnPtrCall(local!, call.args, local!.ty as FnTy);
+        } else {
+          this.genIndirectCall(local!, call.args, local!.ty as FnTy);
+        }
         return;
+      }
+    }
+
+    // Built-in trait qualified calls: Add::add(&x, &y) → x + y
+    if (call.callee.nd == ND_PATH_EXPR) {
+      const tpe = call.callee as PathExpr;
+      const tLen = tpe.segments.length;
+      if (tLen >= 2 && call.args.length == 2) {
+        const traitName = tpe.segments[tLen - 2].name;
+        const methodName = tpe.segments[tLen - 1].name;
+        let handled = false;
+        if ((traitName == "Add" && methodName == "add") ||
+            (traitName == "Sub" && methodName == "sub") ||
+            (traitName == "Mul" && methodName == "mul") ||
+            (traitName == "Div" && methodName == "div") ||
+            (traitName == "Rem" && methodName == "rem")) {
+          // Evaluate both args, auto-deref & references
+          for (let ai = 0; ai < 2; ai++) {
+            const a = call.args[ai];
+            if (a.nd == ND_REF_EXPR) {
+              this.genExpr((a as RefExpr).operand);
+            } else {
+              this.genExpr(a);
+              const aTy = this.inferExprType(a);
+              if (aTy.kind == TY_REF) f.emitI32Load(2, 0);
+            }
+          }
+          if (traitName == "Add") f.emitI32Add();
+          else if (traitName == "Sub") f.emitI32Sub();
+          else if (traitName == "Mul") f.emitI32Mul();
+          else if (traitName == "Div") f.emitOp(0x6D); // i32.div_s
+          else if (traitName == "Rem") f.emitOp(0x6F); // i32.rem_s
+          handled = true;
+        }
+        if (handled) return;
       }
     }
 
@@ -1906,6 +2190,38 @@ export class Codegen {
     }
   }
 
+  // Get or create a table index for a named function
+  private getOrAddTableIndex(funcName: string): i32 {
+    if (this.funcTableIndices.has(funcName)) return this.funcTableIndices.get(funcName);
+    const funcIdx = this.mod.findFunc(funcName);
+    if (funcIdx < 0) return -1;
+    const tableIdx = this.mod.addTableEntry(funcIdx);
+    this.funcTableIndices.set(funcName, tableIdx);
+    return tableIdx;
+  }
+
+  // Plain function-pointer call (no closure env)
+  private genFnPtrCall(local: Local, args: Array<ExprNode>, fnTy: FnTy): void {
+    const f = this.curFunc!;
+    // Push arguments
+    for (let i = 0; i < args.length; i++) {
+      this.genExpr(args[i]);
+    }
+    // Push table index from local
+    f.emitLocalGet(local.wasmIdx);
+    // Build WASM type: params → ret
+    const wasmParams = new Array<i32>();
+    for (let i = 0; i < fnTy.params.length; i++) {
+      wasmParams.push(this.tyToWasm(fnTy.params[i]));
+    }
+    const wasmRet = fnTy.ret.kind == TY_UNIT ? WT_VOID : this.tyToWasm(fnTy.ret);
+    const typeIdx = this.mod.findTypeIdx(wasmParams, wasmRet);
+    f.emitCallIndirect(typeIdx);
+    if (fnTy.ret.kind == TY_UNIT) {
+      f.emitI32Const(0);
+    }
+  }
+
   private genIndirectCall(local: Local, args: Array<ExprNode>, fnTy: FnTy): void {
     const f = this.curFunc!;
     // Closure value is env_ptr → [table_idx, caps...]
@@ -2092,6 +2408,50 @@ export class Codegen {
         f.emitEnd();
         f.emitEnd();
         f.emitLocalGet(result);
+        return;
+      }
+    }
+
+    // Built-in .to_string() — integer/bool to heap String
+    if (mc.method == "to_string" && mc.args.length == 0) {
+      const f = this.curFunc!;
+      const allocIdx = this.mod.findFunc("__alloc");
+      const itoaIdx = this.mod.findFunc("__itoa");
+      if (allocIdx >= 0 && itoaIdx >= 0) {
+        // Evaluate receiver value
+        this.genExpr(mc.receiver);
+        const val = f.addLocal(WT_I32);
+        f.emitLocalSet(val);
+        // Allocate itoa buffer (20 bytes is enough for any i32/i64)
+        f.emitI32Const(20);
+        f.emitCall(allocIdx);
+        const buf = f.addLocal(WT_I32);
+        f.emitLocalSet(buf);
+        // Call __itoa(value, buf) -> len
+        f.emitLocalGet(val);
+        f.emitLocalGet(buf);
+        f.emitCall(itoaIdx);
+        const len = f.addLocal(WT_I32);
+        f.emitLocalSet(len);
+        // Allocate 12-byte String header [data_ptr, len, cap]
+        f.emitI32Const(12);
+        f.emitCall(allocIdx);
+        const hdr = f.addLocal(WT_I32);
+        f.emitLocalSet(hdr);
+        // Store data_ptr
+        f.emitLocalGet(hdr);
+        f.emitLocalGet(buf);
+        f.emitI32Store(2, 0);
+        // Store len
+        f.emitLocalGet(hdr);
+        f.emitLocalGet(len);
+        f.emitI32Store(2, 4);
+        // Store cap
+        f.emitLocalGet(hdr);
+        f.emitI32Const(20);
+        f.emitI32Store(2, 8);
+        // Push string header pointer
+        f.emitLocalGet(hdr);
         return;
       }
     }
@@ -2529,6 +2889,17 @@ export class Codegen {
       f.emitI32Mul();
       f.emitI32Add();
       f.emitI32Load(2, 0);
+      return;
+    }
+    // Check if object is a &str or byte string — index loads single byte
+    if (objTy.kind == TY_STR ||
+        (objTy.kind == TY_REF && (objTy as RefTy).inner.kind == TY_STR)) {
+      // Fat pointer at [data_ptr, len]; load byte at data_ptr + index
+      this.genExpr(idx.object);
+      f.emitI32Load(2, 0); // data_ptr
+      this.genExpr(idx.index);
+      f.emitI32Add();
+      f.emitI32Load8U(0, 0); // load single byte
       return;
     }
     // Array: base + index * 4
@@ -3022,11 +3393,20 @@ export class Codegen {
             if (sd!.fields[di].name == fp.name) {
               const off = sd!.fields[di].offset;
               if (fp.pat.nd == ND_IDENT_PAT) {
-                const bindName = (fp.pat as IdentPat).name;
+                const ip = fp.pat as IdentPat;
+                const bindName = ip.name;
                 const local = f.addLocal(WT_I32);
-                f.emitLocalGet(scrLocal);
-                f.emitI32Load(2, off);
-                f.emitLocalSet(local);
+                if (ip.isRef) {
+                  // ref / ref mut: bind to field address
+                  f.emitLocalGet(scrLocal);
+                  f.emitI32Const(off);
+                  f.emitI32Add();
+                  f.emitLocalSet(local);
+                } else {
+                  f.emitLocalGet(scrLocal);
+                  f.emitI32Load(2, off);
+                  f.emitLocalSet(local);
+                }
                 this.scope.define(bindName, local, sd!.fields[di].ty);
               }
               break;
@@ -3059,6 +3439,52 @@ export class Codegen {
       this.genExpr(arm.body);
       this.scope = prevScope;
       return;
+    }
+
+    if (pat.nd == ND_REF_PAT) {
+      // Reference pattern: &inner — dereference scrutinee, match inner
+      const rp = pat as RefPat;
+      const inner = rp.inner;
+      // Dereference the scrutinee into a new local
+      const derefLocal = f.addLocal(WT_I32);
+      f.emitLocalGet(scrLocal);
+      f.emitI32Load(2, 0);
+      f.emitLocalSet(derefLocal);
+
+      if (inner.nd == ND_LIT_PAT) {
+        // &lit — compare dereferenced value to literal
+        const lp = inner as LitPat;
+        if (lp.expr.nd == ND_LIT_EXPR) {
+          let val = i32((lp.expr as LitExpr).intVal);
+          if (lp.isNeg) val = -val;
+          f.emitLocalGet(derefLocal);
+          f.emitI32Const(val);
+          f.emitI32Eq();
+          f.emitIf(WT_I32);
+          this.cfDepth++;
+          this.genExpr(arm.body);
+          f.emitElse();
+          this.genMatchArms(arms, idx + 1, scrLocal);
+          f.emitEnd();
+          this.cfDepth--;
+          return;
+        }
+      }
+      if (inner.nd == ND_IDENT_PAT) {
+        // &x — bind dereferenced value
+        const bindName = (inner as IdentPat).name;
+        const prevScope = this.scope;
+        this.scope = new Scope(prevScope);
+        this.scope.define(bindName, derefLocal, I32_TY);
+        this.genExpr(arm.body);
+        this.scope = prevScope;
+        return;
+      }
+      if (inner.nd == ND_WILDCARD_PAT) {
+        // &_ — matches anything, just execute arm body
+        this.genExpr(arm.body);
+        return;
+      }
     }
 
     // Unsupported pattern — report and skip to next
@@ -3177,6 +3603,71 @@ export class Codegen {
           }
         }
       }
+    } else if (pat.nd == ND_TUPLE_STRUCT_PAT) {
+      // while let Some(x) = expr — match enum variant
+      const tsp = pat as TupleStructPat;
+      let variantName = "";
+      let enumName = "";
+      if (tsp.path.length == 2) {
+        enumName = tsp.path[0].name;
+        variantName = tsp.path[1].name;
+      } else if (tsp.path.length == 1) {
+        variantName = tsp.path[0].name;
+        // Look up enum by variant name
+        const evr = this.findUnitVariantByName(variantName);
+        if (evr != null) enumName = evr!.ed.name;
+        // For Some/None, hardcode Option
+        if (variantName == "Some" || variantName == "None") enumName = "Option";
+      }
+      const ed = enumName != "" ? this.tyCtx.findEnum(enumName) : null;
+      if (ed != null) {
+        let disc: i32 = 0;
+        let vd: VariantDef | null = null;
+        for (let i = 0; i < ed!.variants.length; i++) {
+          if (ed!.variants[i].name == variantName) {
+            disc = ed!.variants[i].tag;
+            vd = ed!.variants[i];
+            break;
+          }
+        }
+        // Check tag at offset 0
+        f.emitLocalGet(scrLocal);
+        f.emitI32Load(2, 0); // tag
+        f.emitI32Const(disc);
+        f.emitI32Ne();
+        f.emitBrIf(this.cfDepth - breakDepth); // break if no match
+
+        // Bind payload fields
+        const prevScope = this.scope;
+        this.scope = new Scope(prevScope);
+        for (let fi = 0; fi < tsp.elems.length; fi++) {
+          const ep = tsp.elems[fi];
+          if (ep.nd == ND_IDENT_PAT) {
+            const bindName = (ep as IdentPat).name;
+            if (bindName != "_") {
+              const local = f.addLocal(WT_I32);
+              f.emitLocalGet(scrLocal);
+              f.emitI32Load(2, 4 + fi * 4);
+              f.emitLocalSet(local);
+              const fieldTy = (vd != null && fi < vd!.fields.length) ? vd!.fields[fi].ty : I32_TY;
+              this.scope.define(bindName, local, fieldTy);
+            }
+          }
+        }
+        this.genBlock(wl.body, false);
+        this.scope = prevScope;
+        // Loop back
+        f.emitBr(this.cfDepth - continueDepth);
+        f.emitEnd(); // loop
+        this.cfDepth--;
+        f.emitEnd(); // block
+        this.cfDepth--;
+        this.breakDepths.pop();
+        this.continueDepths.pop();
+        this.loopDepth--;
+        f.emitI32Const(0);
+        return;
+      }
     } else if (pat.nd == ND_IDENT_PAT) {
       // while let x = expr — always true, bind x in body scope
       const prevScope = this.scope;
@@ -3203,6 +3694,9 @@ export class Codegen {
     if (emittedCond) {
       f.emitI32Eqz();
       f.emitBrIf(this.cfDepth - breakDepth); // break if pattern doesn't match
+    } else {
+      // No condition was emitted — break to avoid infinite loop
+      f.emitBr(this.cfDepth - breakDepth);
     }
 
     this.genBlock(wl.body, false);
@@ -3226,10 +3720,32 @@ export class Codegen {
 
     // Check for collection iteration: for x in vec_or_array
     if (_for.iter.nd != ND_RANGE_EXPR) {
+      // Handle vec.iter() — desugar to by-reference iteration over the vec
+      if (_for.iter.nd == ND_METHOD_EXPR) {
+        const iterMc = _for.iter as MethodCallExpr;
+        if (iterMc.method == "iter" && iterMc.args.length == 0) {
+          let vecTy = this.inferExprType(iterMc.receiver);
+          if (vecTy.kind == TY_REF) vecTy = (vecTy as RefTy).inner;
+          if (vecTy.kind == TY_VEC || vecTy.kind == TY_ARRAY || vecTy.kind == TY_SLICE) {
+            // Rewrite: evaluate the receiver as the collection, iterate by-ref
+            const saved = _for.iter;
+            _for.iter = iterMc.receiver;
+            this.genForCollection(_for, vecTy, true);
+            _for.iter = saved;
+            return;
+          }
+        }
+      }
       let collTy = this.inferExprType(_for.iter);
-      if (collTy.kind == TY_REF) collTy = (collTy as RefTy).inner;
+      let iterByRef = false;
+      if (collTy.kind == TY_REF) {
+        const inner = (collTy as RefTy).inner;
+        // &Vec → iterate by reference; &[T] (slice) → iterate by value
+        if (inner.kind == TY_VEC) iterByRef = true;
+        collTy = inner;
+      }
       if (collTy.kind == TY_VEC || collTy.kind == TY_ARRAY || collTy.kind == TY_SLICE) {
-        this.genForCollection(_for, collTy);
+        this.genForCollection(_for, collTy, iterByRef);
         return;
       }
       this.errors.push("for loops only support range and collection iterators");
@@ -3316,7 +3832,7 @@ export class Codegen {
     f.emitI32Const(0);
   }
 
-  private genForCollection(_for: ForExpr, collTy: Ty): void {
+  private genForCollection(_for: ForExpr, collTy: Ty, iterByRef: bool = false): void {
     const f = this.curFunc!;
 
     let varName = "_";
@@ -3366,7 +3882,7 @@ export class Codegen {
     f.emitOp(0x4E); // i32.ge_s
     f.emitBrIf(this.cfDepth - breakDepth);
 
-    // Load element
+    // Load element (or element address if iterating by reference)
     const elemLocal = f.addLocal(WT_I32);
     if (collTy.kind == TY_VEC || collTy.kind == TY_SLICE) {
       // data_ptr + idx * 4 (both Vec and Slice have data_ptr at offset 0)
@@ -3376,7 +3892,7 @@ export class Codegen {
       f.emitI32Const(4);
       f.emitI32Mul();
       f.emitI32Add();
-      f.emitI32Load(2, 0);
+      if (!iterByRef) f.emitI32Load(2, 0);
     } else {
       // Array base + idx * 4
       f.emitLocalGet(collLocal);
@@ -3384,7 +3900,7 @@ export class Codegen {
       f.emitI32Const(4);
       f.emitI32Mul();
       f.emitI32Add();
-      f.emitI32Load(2, 0);
+      if (!iterByRef) f.emitI32Load(2, 0);
     }
     f.emitLocalSet(elemLocal);
 
@@ -3466,13 +3982,20 @@ export class Codegen {
       }
     }
     if (assign.lhs.nd == ND_IDENT_EXPR) {
-      this.genExpr(assign.rhs);
       const name = (assign.lhs as IdentExpr).name;
-      const local = this.scope.lookup(name);
-      if (local != null) {
-        this.curFunc!.emitLocalSet(local!.wasmIdx);
-      } else if (this.statics.has(name)) {
-        this.curFunc!.emitGlobalSet(this.statics.get(name));
+      if (this.promotedLocals.has(name)) {
+        // Variable promoted to memory — store through heap pointer
+        this.curFunc!.emitLocalGet(this.promotedLocals.get(name));
+        this.genExpr(assign.rhs);
+        this.curFunc!.emitI32Store(2, 0);
+      } else {
+        this.genExpr(assign.rhs);
+        const local = this.scope.lookup(name);
+        if (local != null) {
+          this.curFunc!.emitLocalSet(local!.wasmIdx);
+        } else if (this.statics.has(name)) {
+          this.curFunc!.emitGlobalSet(this.statics.get(name));
+        }
       }
     } else if (assign.lhs.nd == ND_FIELD_EXPR) {
       const fe = assign.lhs as FieldExpr;
@@ -3507,20 +4030,48 @@ export class Codegen {
 
   private genAssignOp(aop: AssignOpExpr): void {
     const f = this.curFunc!;
+    // *ptr += val → read-modify-write through pointer
+    if (aop.lhs.nd == ND_UNARY_EXPR) {
+      const un = aop.lhs as UnaryExpr;
+      if (un.op == UOP_DEREF) {
+        this.genExpr(un.operand); // pointer address
+        const addrLocal = f.addLocal(WT_I32);
+        f.emitLocalSet(addrLocal);
+        f.emitLocalGet(addrLocal);
+        f.emitLocalGet(addrLocal);
+        f.emitI32Load(2, 0);     // current value
+        this.genExpr(aop.rhs);   // rhs
+        this.genBinOp(aop.op);
+        f.emitI32Store(2, 0);
+        f.emitI32Const(0);
+        return;
+      }
+    }
     if (aop.lhs.nd == ND_IDENT_EXPR) {
       const name = (aop.lhs as IdentExpr).name;
-      const local = this.scope.lookup(name);
-      if (local != null) {
-        f.emitLocalGet(local!.wasmIdx);
-        this.genExpr(aop.rhs);
-        this.genBinOp(aop.op, local!.ty);
-        f.emitLocalSet(local!.wasmIdx);
-      } else if (this.statics.has(name)) {
-        const gIdx = this.statics.get(name);
-        f.emitGlobalGet(gIdx);
+      if (this.promotedLocals.has(name)) {
+        // Variable promoted to memory — read-modify-write through heap pointer
+        const ptrLocal = this.promotedLocals.get(name);
+        f.emitLocalGet(ptrLocal);
+        f.emitLocalGet(ptrLocal);
+        f.emitI32Load(2, 0);
         this.genExpr(aop.rhs);
         this.genBinOp(aop.op);
-        f.emitGlobalSet(gIdx);
+        f.emitI32Store(2, 0);
+      } else {
+        const local = this.scope.lookup(name);
+        if (local != null) {
+          f.emitLocalGet(local!.wasmIdx);
+          this.genExpr(aop.rhs);
+          this.genBinOp(aop.op, local!.ty);
+          f.emitLocalSet(local!.wasmIdx);
+        } else if (this.statics.has(name)) {
+          const gIdx = this.statics.get(name);
+          f.emitGlobalGet(gIdx);
+          this.genExpr(aop.rhs);
+          this.genBinOp(aop.op);
+          f.emitGlobalSet(gIdx);
+        }
       }
     } else if (aop.lhs.nd == ND_INDEX_EXPR) {
       // arr[i] += val → addr = base + i*4; mem[addr] = mem[addr] op rhs
@@ -3659,6 +4210,12 @@ export class Codegen {
     f.emitLocalGet(valTmp);
     f.emitI32Store(2, 0);
     f.emitLocalGet(ptrTmp);
+    // If &mut of a named local, promote it: future reads/writes of that
+    // variable go through the heap pointer so mutations via *r are visible.
+    if (ref_.isMut && ref_.operand.nd == ND_IDENT_EXPR) {
+      const promotedName = (ref_.operand as IdentExpr).name;
+      this.promotedLocals.set(promotedName, ptrTmp);
+    }
   }
 
   // ── Data-carrying enum variants ─────────────────────────────────────────
@@ -3830,6 +4387,7 @@ export class Codegen {
 
   private genVecPop(receiver: ExprNode): void {
     const f = this.curFunc!;
+    const allocIdx = this.mod.findFunc("__alloc");
 
     // Load Vec header
     this.genExpr(receiver);
@@ -3842,12 +4400,21 @@ export class Codegen {
     const len = f.addLocal(WT_I32);
     f.emitLocalSet(len);
 
-    // If len == 0, return 0
+    // Allocate Option [tag, value] — 8 bytes
+    f.emitI32Const(8);
+    if (allocIdx >= 0) f.emitCall(allocIdx);
+    const opt = f.addLocal(WT_I32);
+    f.emitLocalSet(opt);
+
+    // If len == 0, return None (tag=0)
     f.emitLocalGet(len);
     f.emitI32Const(0);
     f.emitI32Eq();
-    f.emitIf(WT_I32);
+    f.emitIf(WT_VOID);
+    // tag=0 (None), value=0 — already zeroed by alloc
+    f.emitLocalGet(opt);
     f.emitI32Const(0);
+    f.emitI32Store(2, 0);
     f.emitElse();
 
     // Decrement len
@@ -3867,8 +4434,21 @@ export class Codegen {
     f.emitI32Mul();
     f.emitI32Add();
     f.emitI32Load(2, 0);
+    const elem = f.addLocal(WT_I32);
+    f.emitLocalSet(elem);
+
+    // Store Some: tag=1, value=elem
+    f.emitLocalGet(opt);
+    f.emitI32Const(1);
+    f.emitI32Store(2, 0);
+    f.emitLocalGet(opt);
+    f.emitLocalGet(elem);
+    f.emitI32Store(2, 4);
 
     f.emitEnd();
+
+    // Push the Option pointer
+    f.emitLocalGet(opt);
   }
 
   // Check if mc is vec.iter().{for_each|map|filter|fold}(...)
@@ -3908,12 +4488,10 @@ export class Codegen {
     f.emitI32Load(2, 4);
     f.emitLocalSet(len);
 
-    if (mc.method == "for_each" && mc.args.length == 1) {
-      // for_each: iterate and call closure on each element
-      const closureArg = mc.args[0];
-      this.genExpr(closureArg); // push closure env ptr
-      const closureEnv = f.addLocal(WT_I32);
-      f.emitLocalSet(closureEnv);
+    if (mc.method == "for_each" && mc.args.length == 1 && mc.args[0].nd == ND_CLOSURE_EXPR) {
+      // for_each: inline the closure body for each element
+      const cl = mc.args[0] as ClosureExpr;
+      const paramName = cl.params.length > 0 ? this.patName(cl.params[0].pat) : "_";
 
       const idx = f.addLocal(WT_I32);
       f.emitI32Const(0);
@@ -3926,23 +4504,25 @@ export class Codegen {
       f.emitLocalGet(len);
       f.emitOp(0x4E); // i32.ge_s
       f.emitBrIf(1);
-      // Load element: data_ptr[idx * 4]
+      // Compute element address: data_ptr + idx * 4
       f.emitLocalGet(dataPtr);
       f.emitLocalGet(idx);
       f.emitI32Const(4);
       f.emitI32Mul();
       f.emitI32Add();
-      f.emitI32Load(2, 0);
-      // Push env_ptr, then load table_idx for call_indirect
-      f.emitLocalGet(closureEnv);
-      f.emitLocalGet(closureEnv);
-      f.emitI32Load(2, 0); // table_idx
-      // call_indirect (i32, i32) -> void  [element, env_ptr]
-      const wasmParams = new Array<i32>();
-      wasmParams.push(WT_I32); // element
-      wasmParams.push(WT_I32); // env_ptr
-      const typeIdx = this.mod.findTypeIdx(wasmParams, WT_VOID);
-      f.emitCallIndirect(typeIdx);
+      // Bind closure param to element address (by-ref since iter())
+      const elemLocal = f.addLocal(WT_I32);
+      f.emitLocalSet(elemLocal);
+      const prevScope = this.scope;
+      this.scope = new Scope(this.scope);
+      this.scope.define(paramName, elemLocal, I32_TY);
+      // Execute closure body
+      this.genExpr(cl.body);
+      // Drop any value left on stack from body
+      if (cl.body.nd != ND_BLOCK_EXPR || (cl.body as BlockExpr).tailExpr != null) {
+        // body might produce a value; drop it
+      }
+      this.scope = prevScope;
       // Increment
       f.emitLocalGet(idx);
       f.emitI32Const(1);
@@ -5238,6 +5818,23 @@ export class Codegen {
     f.emitLocalGet(ptrLocal);
   }
 
+  // ── Tuple struct constructor ────────────────────────────────────────────
+
+  private genTupleStructAlloc(sd: StructDef, args: Array<ExprNode>): void {
+    const f = this.curFunc!;
+    const allocIdx = this.mod.findFunc("__alloc");
+    f.emitI32Const(sd.size);
+    if (allocIdx >= 0) f.emitCall(allocIdx);
+    const ptrLocal = f.addLocal(WT_I32);
+    f.emitLocalSet(ptrLocal);
+    for (let i = 0; i < args.length && i < sd.fields.length; i++) {
+      f.emitLocalGet(ptrLocal);
+      this.genExpr(args[i]);
+      this.emitTypedStore(f, sd.fields[i].ty, 2, sd.fields[i].offset);
+    }
+    f.emitLocalGet(ptrLocal);
+  }
+
   // ── Macro calls ─────────────────────────────────────────────────────────
 
   // Emit debug printing for {:?} format — prints "StructName { field: val, ... }"
@@ -5935,10 +6532,17 @@ export class Codegen {
           if (sig != null) return sig!.ret;
         }
       }
+      // .to_string() always returns String
+      if (mc.method == "to_string") return STRING_TY;
       // Vec method return types
       if (mcRecvTy.kind == TY_VEC) {
         if (mc.method == "as_slice") return new SliceTy(I32_TY);
-        if (mc.method == "len" || mc.method == "is_empty" || mc.method == "pop") return I32_TY;
+        if (mc.method == "len" || mc.method == "is_empty") return I32_TY;
+        if (mc.method == "pop") {
+          const ed = this.tyCtx.findEnum("Option");
+          if (ed != null) return new EnumTy(ed!.id, "Option");
+          return I32_TY;
+        }
       }
       // Slice method return types
       if (mcRecvTy.kind == TY_SLICE) {
@@ -5969,6 +6573,7 @@ export class Codegen {
     }
     if (expr.nd == ND_BLOCK_EXPR) {
       const blk = expr as BlockExpr;
+      if (blk.tailExpr != null) return this.inferExprType(blk.tailExpr!);
       if (blk.stmts.length == 0) return UNIT_TY;
       const last = blk.stmts[blk.stmts.length - 1];
       if (last.nd == ND_EXPR_STMT) {

@@ -94,6 +94,20 @@ export class Lexer {
     const lo = this.pos;
     const c = this.ch();
 
+    // ── Byte / raw string prefixes (must come before identifier check) ──
+    if (c == 98) { // b
+      if (this.peek() == 34) return this.lexByteString(lo);  // b"..."
+      if (this.peek() == 39) return this.lexByteLiteral(lo); // b'x'
+      if (this.peek() == 114 && this.pos + 2 < this.len) {   // br
+        const c3 = this.src.charCodeAt(this.pos + 2);
+        if (c3 == 34 || c3 == 35) return this.lexRawString(lo, true);
+      }
+    }
+    if (c == 114) { // r
+      if (this.peek() == 35) return this.lexRawString(lo, false); // r#
+      if (this.peek() == 34) return this.lexRawString(lo, false); // r"
+    }
+
     // ── Identifiers & keywords ──────────────────────────────────────
     if (isIdStart(c)) {
       return this.lexIdent(lo);
@@ -112,23 +126,6 @@ export class Lexer {
     // ── Char literals ───────────────────────────────────────────────
     if (c == 39) { // '
       return this.lexCharOrLifetime(lo);
-    }
-
-    // ── Byte / raw string prefixes ──────────────────────────────────
-    if (c == 98) { // b
-      if (this.peek() == 34) return this.lexByteString(lo);  // b"..."
-      if (this.peek() == 39) return this.lexByteLiteral(lo); // b'x'
-      if (this.peek() == 114 && this.pos + 2 < this.len) {   // br
-        const c3 = this.src.charCodeAt(this.pos + 2);
-        if (c3 == 34 || c3 == 35) return this.lexRawString(lo, true);
-      }
-      return this.lexIdent(lo);
-    }
-    if (c == 114 && this.peek() == 35) { // r#
-      return this.lexRawString(lo, false);
-    }
-    if (c == 114 && this.peek() == 34) { // r"
-      return this.lexRawString(lo, false);
     }
 
     // ── Punctuation & operators ─────────────────────────────────────
