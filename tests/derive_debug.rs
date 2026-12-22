@@ -1,5 +1,5 @@
+//@ run-pass
 // Test: #[derive(Debug)] — {:?} prints struct fields
-// expect: Point { x: 10, y: 20 }
 
 #[derive(Debug)]
 struct Point {

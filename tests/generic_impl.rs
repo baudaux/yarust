@@ -1,4 +1,4 @@
-// expect: 42
+//@ run-pass
 struct Wrapper<T> {
     value: T,
 }
@@ -15,5 +15,5 @@ impl<T> Wrapper<T> {
 
 fn main() {
     let w = Wrapper::new(42);
-    println!("{}", w.get());
+    assert_eq!(w.get(), 42);
 }

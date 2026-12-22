@@ -1,9 +1,9 @@
-// expect: 11
+//@ run-pass
 struct Foo { x: i32, y: i32 }
 fn main() {
     let mut f = Foo { x: 10, y: 0 };
     match f {
         Foo { ref mut x, .. } => *x = 11,
     }
-    println!("{}", f.x);
+    assert_eq!(f.x, 11);
 }

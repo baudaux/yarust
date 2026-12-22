@@ -1,4 +1,4 @@
-// expect: 1
+//@ run-pass
 struct Pair { x: i32, y: i32 }
 fn main() {
     let p = Pair { x: 10, y: 20 };
@@ -6,5 +6,5 @@ fn main() {
         Pair { x, y } if x == 10 && y == 20 => 1,
         _ => 0,
     };
-    println!("{}", n);
+    assert_eq!(n, 1);
 }

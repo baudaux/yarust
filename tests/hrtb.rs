@@ -1,8 +1,8 @@
+//@ run-pass
 // Test: higher-ranked trait bounds — for<'a> syntax parses correctly
 // HRTB requires generics + trait solver to fully execute; this test verifies
 // that for<'a> in trait bounds and where clauses parses without error,
 // and that a concrete lifetime-polymorphic function works.
-// expect: val=10
 
 // These generic declarations are parsed but skipped by codegen (no monomorphization yet).
 // They exercise the HRTB parser path: for<'a> in bounds and where clauses.
@@ -17,5 +17,5 @@ fn identity<'a>(x: &'a i32) -> &'a i32 {
 fn main() {
     let x = 10;
     let r = identity(&x);
-    println!("val={}", *r);
+    assert_eq!(*r, 10);
 }

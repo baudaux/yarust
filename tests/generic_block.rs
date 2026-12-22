@@ -1,7 +1,7 @@
-// expect: 7
+//@ run-pass
 fn identity<T>(x: T) -> T {
     { x }
 }
 fn main() {
-    println!("{}", identity(7));
+    assert_eq!(identity(7), 7);
 }

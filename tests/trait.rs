@@ -1,10 +1,4 @@
-// expect: area of rect = 50
-// expect: area of square = 25
-// expect: perimeter of rect = 30
-// expect: perimeter of square = 20
-// expect: desc: rectangle
-// expect: desc: square
-
+//@ run-pass
 trait Shape {
     fn area(&self) -> i32;
     fn perimeter(&self) -> i32;
@@ -52,10 +46,10 @@ fn main() {
     let r = Rect { w: 10, h: 5 };
     let s = Square { side: 5 };
 
-    println!("area of rect = {}", r.area());
-    println!("area of square = {}", s.area());
-    println!("perimeter of rect = {}", r.perimeter());
-    println!("perimeter of square = {}", s.perimeter());
-    println!("desc: {}", r.describe());
-    println!("desc: {}", s.describe());
+    assert_eq!(r.area(), 50);
+    assert_eq!(s.area(), 25);
+    assert_eq!(r.perimeter(), 30);
+    assert_eq!(s.perimeter(), 20);
+    assert_eq!(r.describe(), "rectangle");
+    assert_eq!(s.describe(), "square");
 }

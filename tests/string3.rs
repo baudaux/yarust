@@ -1,17 +1,13 @@
-// expect: empty len = 0
-// expect: after push = hello
-// expect: after push len = 5
-// expect: built = hello world!
-// expect: built len = 12
+//@ run-pass
 fn main() {
     let mut s = String::new();
-    println!("empty len = {}", s.len());
+    assert_eq!(s.len(), 0);
 
     s.push_str("hello");
-    println!("after push = {}", s);
-    println!("after push len = {}", s.len());
+    assert_eq!(s, "hello");
+    assert_eq!(s.len(), 5);
 
     s.push_str(" world!");
-    println!("built = {}", s);
-    println!("built len = {}", s.len());
+    assert_eq!(s, "hello world!");
+    assert_eq!(s.len(), 12);
 }

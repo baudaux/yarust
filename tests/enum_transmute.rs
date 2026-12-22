@@ -1,8 +1,8 @@
-// expect: 2
+//@ run-pass
 #[repr(i32)]
 enum Foo { A, B, C }
 fn main() {
     let v = Foo::C;
     let n: i32 = unsafe { std::mem::transmute(v) };
-    println!("{}", n);
+    assert_eq!(n, 2);
 }

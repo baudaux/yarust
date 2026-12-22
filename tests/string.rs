@@ -1,8 +1,7 @@
-// expect: hello world
-// expect: language: Rust
+//@ run-pass
 fn main() {
     let s: &str = "hello world";
-    println!("{}", s);
+    assert_eq!(s, "hello world");
     let name: &str = "Rust";
-    println!("language: {}", name);
+    assert_eq!(name, "Rust");
 }

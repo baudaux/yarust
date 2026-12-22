@@ -7,3 +7,4 @@ tests/*.wasm
 *.wasm
 .DS_Store
 official/
+

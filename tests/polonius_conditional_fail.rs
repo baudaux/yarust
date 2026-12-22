@@ -1,5 +1,6 @@
+//@ check-fail
+//@ error-pattern: cannot assign to `x` because it is borrowed
 // Test: Polonius — conditional borrow; at join r might hold &x, so assign fails
-// expect-compile-error: cannot assign to `x` because it is borrowed
 
 fn main() {
     let mut x = 5;
@@ -11,5 +12,5 @@ fn main() {
         r = &x;
     }
     x = 20;
-    println!("{}", *r);
+    let _ = *r;
 }

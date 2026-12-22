@@ -1,9 +1,4 @@
-// expect: val = 42
-// expect: deref = 42
-// expect: after mut = 100
-// expect: a after inc = 6
-// expect: swapped: x = 20, y = 10
-// expect: sum = 60
+//@ run-pass
 fn increment(r: &mut i32) {
     *r = *r + 1;
 }
@@ -22,29 +17,30 @@ fn main() {
     // Basic reference and dereference
     let x = 42;
     let r = &x;
-    println!("val = {}", x);
-    println!("deref = {}", *r);
+    assert_eq!(x, 42);
+    assert_eq!(*r, 42);
 
     // Mutable reference: write through pointer
     let mut y = 50;
     let mr = &mut y;
     *mr = 100;
-    println!("after mut = {}", *mr);
+    assert_eq!(*mr, 100);
 
     // Pass &mut to function
     let mut a = 5;
     increment(&mut a);
-    println!("a after inc = {}", a);
+    assert_eq!(a, 6);
 
     // Swap via &mut
     let mut x2 = 10;
     let mut y2 = 20;
     swap(&mut x2, &mut y2);
-    println!("swapped: x = {}, y = {}", x2, y2);
+    assert_eq!(x2, 20);
+    assert_eq!(y2, 10);
 
     // Immutable references to function
     let p = 10;
     let q = 20;
     let s = 30;
-    println!("sum = {}", sum_ref(&p, &q, &s));
+    assert_eq!(sum_ref(&p, &q, &s), 60);
 }

@@ -1356,6 +1356,27 @@ export class Parser {
       const t = this.bump();
       const e = new LitExpr(LIT_CHAR, this.spanFrom(lo));
       e.strVal = t.text;
+      // Extract codepoint from char literal: 'x' or '\n' etc.
+      const inner = t.text.slice(1, t.text.length - 1); // strip quotes
+      if (inner.length == 1) {
+        e.intVal = i64(inner.charCodeAt(0));
+      } else if (inner.length > 1 && inner.charCodeAt(0) == 0x5C) { // backslash
+        const esc = inner.charCodeAt(1);
+        if (esc == 0x6E) e.intVal = 10;        // \n
+        else if (esc == 0x72) e.intVal = 13;    // \r
+        else if (esc == 0x74) e.intVal = 9;     // \t
+        else if (esc == 0x5C) e.intVal = 0x5C;  // \\
+        else if (esc == 0x27) e.intVal = 0x27;  // \'
+        else if (esc == 0x30) e.intVal = 0;     // \0
+        else if (esc == 0x78) {                  // \xNN
+          e.intVal = i64(parseInt(inner.slice(2), 16));
+        } else if (esc == 0x75) {                // \u{NNNN}
+          const hex = inner.slice(3, inner.length - 1); // strip \u{ and }
+          e.intVal = i64(parseInt(hex, 16));
+        } else {
+          e.intVal = i64(inner.charCodeAt(1));
+        }
+      }
       return e;
     }
 
@@ -1907,7 +1928,15 @@ export class Parser {
     if (this.at(TK_MINUS) && (this.peek().kind == TK_INT_LIT || this.peek().kind == TK_FLOAT_LIT)) {
       this.bump();
       const lp = this.parseLitPattern(lo);
-      if (lp instanceof LitPat) (lp as LitPat).isNeg = true;
+      if (lp instanceof LitPat) {
+        (lp as LitPat).isNeg = true;
+      } else if (lp instanceof RangePat) {
+        // -7..=5: the minus applies to the lo bound
+        const rp = lp as RangePat;
+        if (rp.lo != null && rp.lo! instanceof LitPat) {
+          (rp.lo! as LitPat).isNeg = true;
+        }
+      }
       return lp;
     }
 
@@ -1957,10 +1986,18 @@ export class Parser {
     if (this.at(TK_DOTDOTEQ) || this.at(TK_DOTDOT)) {
       const inclusive = this.at(TK_DOTDOTEQ);
       this.bump();
+      // Handle negative hi bound: -101i8
+      let hiNeg = false;
+      if (this.at(TK_MINUS) && (this.peek().kind == TK_INT_LIT || this.peek().kind == TK_FLOAT_LIT)) {
+        hiNeg = true;
+        this.bump();
+      }
       const hiExpr = this.parseAtomExpr(this.span());
       const rp = new RangePat(this.spanFrom(lo));
       rp.lo = lp;
-      rp.hi = new LitPat(hiExpr, hiExpr.span);
+      const hiPat = new LitPat(hiExpr, hiExpr.span);
+      if (hiNeg) hiPat.isNeg = true;
+      rp.hi = hiPat;
       rp.inclusive = inclusive;
       return rp;
     }

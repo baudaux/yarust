@@ -1,6 +1,4 @@
-// expect: count = 0
-// expect: count = 3
-// expect: count = 100
+//@ run-pass
 static mut COUNTER: i32 = 0;
 
 fn increment() {
@@ -12,11 +10,11 @@ fn get_count() -> i32 {
 }
 
 fn main() {
-    println!("count = {}", get_count());
+    assert_eq!(get_count(), 0);
     increment();
     increment();
     increment();
-    println!("count = {}", get_count());
+    assert_eq!(get_count(), 3);
     COUNTER = 100;
-    println!("count = {}", get_count());
+    assert_eq!(get_count(), 100);
 }

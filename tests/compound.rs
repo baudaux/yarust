@@ -1,15 +1,12 @@
-// expect: x += 5: 15
-// expect: x -= 3: 12
-// expect: x *= 2: 24
-// expect: sum = 15
+//@ run-pass
 fn main() {
     let mut x: i32 = 10;
     x += 5;
-    println!("x += 5: {}", x);
+    assert_eq!(x, 15);
     x -= 3;
-    println!("x -= 3: {}", x);
+    assert_eq!(x, 12);
     x *= 2;
-    println!("x *= 2: {}", x);
+    assert_eq!(x, 24);
 
     let mut sum: i32 = 0;
     let mut i: i32 = 1;
@@ -17,5 +14,5 @@ fn main() {
         sum += i;
         i += 1;
     }
-    println!("sum = {}", sum);
+    assert_eq!(sum, 15);
 }

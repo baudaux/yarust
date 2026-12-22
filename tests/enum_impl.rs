@@ -1,5 +1,4 @@
-// expect: dir: east
-// expect: opposite: 3
+//@ run-pass
 enum Direction {
     North,
     South,
@@ -31,6 +30,6 @@ impl Direction {
 
 fn main() {
     let d: Direction = Direction::East;
-    println!("dir: {}", d.name());
-    println!("opposite: {}", d.opposite());
+    assert_eq!(d.name(), "east");
+    assert_eq!(d.opposite(), 3);
 }

@@ -1,8 +1,8 @@
-// expect: 42
+//@ run-pass
 fn main() {
     let x = 42;
     let r = &x;
     match r {
-        &v => println!("{}", v),
+        &v => assert_eq!(v, 42),
     }
 }

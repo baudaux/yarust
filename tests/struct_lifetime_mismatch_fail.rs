@@ -1,5 +1,6 @@
+//@ check-fail
+//@ error-pattern: lifetime mismatch: returning `x` with lifetime `'a` where lifetime `'b` is expected
 // Test: returning struct with wrong lifetime — Ref<'b> but field has lifetime 'a
-// expect-compile-error: lifetime mismatch: returning `x` with lifetime `'a` where lifetime `'b` is expected
 
 struct Ref<'a> {
     r: &'a i32,

@@ -1,5 +1,5 @@
+//@ run-pass
 // Test: returning struct containing reference to parameter (OK)
-// expect: val=42
 
 struct Ref<'a> {
     r: &'a i32,
@@ -12,5 +12,5 @@ fn wrap<'a>(x: &'a i32) -> Ref<'a> {
 fn main() {
     let a = 42;
     let w = wrap(&a);
-    println!("val={}", *w.r);
+    assert_eq!(*w.r, 42);
 }

@@ -1,5 +1,6 @@
+//@ check-fail
+//@ error-pattern: `x` does not live long enough
 // Test: borrow escaping inner scope — borrowed value does not live long enough
-// expect-compile-error: `x` does not live long enough
 
 fn main() {
     let r;
@@ -7,5 +8,5 @@ fn main() {
         let x = 5;
         r = &x;
     }
-    println!("{}", *r);
+    let _ = *r;
 }

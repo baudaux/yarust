@@ -452,8 +452,13 @@ export class WasmModule {
     return funcIdx;
   }
 
-  // Add a local function
+  // Add a local function (returns existing one if already declared)
   addFunc(name: string, params: Array<i32>, ret: i32): WasmFunc {
+    // If already declared (forward declaration), return the existing stub
+    if (this.funcNames.has(name)) {
+      const existingIdx = this.funcNames.get(name);
+      return this.funcs[existingIdx - this.importCount];
+    }
     const typeIdx = this.addType(params, ret);
     const funcIdx = this.importCount + this.funcs.length;
     const func = new WasmFunc(funcIdx, typeIdx, name, params.length);

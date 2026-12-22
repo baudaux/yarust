@@ -1,6 +1,4 @@
-// expect: first div of 15 = 3
-// expect: first div of 7 = 7
-// expect: first div of 100 = 2
+//@ run-pass
 fn find_first_div(n: i32) -> i32 {
     let mut i: i32 = 2;
     loop {
@@ -15,7 +13,7 @@ fn find_first_div(n: i32) -> i32 {
 }
 
 fn main() {
-    println!("first div of 15 = {}", find_first_div(15));
-    println!("first div of 7 = {}", find_first_div(7));
-    println!("first div of 100 = {}", find_first_div(100));
+    assert_eq!(find_first_div(15), 3);
+    assert_eq!(find_first_div(7), 7);
+    assert_eq!(find_first_div(100), 2);
 }

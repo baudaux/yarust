@@ -1,5 +1,5 @@
+//@ run-pass
 // Test: nested struct with method on inner struct
-// expect: 60
 
 struct Point {
     x: i32,
@@ -23,5 +23,5 @@ fn main() {
         end: Point { x: 30, y: 40 },
     };
     let total = line.start.sum() + line.end.x;
-    println!("{}", total);
+    assert_eq!(total, 60);
 }

@@ -1,8 +1,4 @@
-// expect: negative
-// expect: zero
-// expect: small
-// expect: medium
-// expect: large
+//@ run-pass
 fn classify(x: i32) -> &str {
     match x {
         n if n < 0 => "negative",
@@ -14,9 +10,9 @@ fn classify(x: i32) -> &str {
 }
 
 fn main() {
-    println!("{}", classify(-5));
-    println!("{}", classify(0));
-    println!("{}", classify(7));
-    println!("{}", classify(50));
-    println!("{}", classify(999));
+    assert_eq!(classify(-5), "negative");
+    assert_eq!(classify(0), "zero");
+    assert_eq!(classify(7), "small");
+    assert_eq!(classify(50), "medium");
+    assert_eq!(classify(999), "large");
 }

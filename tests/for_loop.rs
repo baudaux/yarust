@@ -1,22 +1,20 @@
-// expect: sum 0..5 = 10
-// expect: sum 1..=10 = 55
-// expect: tick 0
-// expect: tick 1
-// expect: tick 2
+//@ run-pass
 fn main() {
     let mut sum: i32 = 0;
     for i in 0..5 {
         sum += i;
     }
-    println!("sum 0..5 = {}", sum);
+    assert_eq!(sum, 10);
 
     let mut sum2: i32 = 0;
     for i in 1..=10 {
         sum2 += i;
     }
-    println!("sum 1..=10 = {}", sum2);
+    assert_eq!(sum2, 55);
 
+    let mut count: i32 = 0;
     for i in 0..3 {
-        println!("tick {}", i);
+        count += 1;
     }
+    assert_eq!(count, 3);
 }

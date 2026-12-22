@@ -1,7 +1,5 @@
+//@ run-pass
 // Test: method signature awareness — &self vs &mut self vs self
-// expect: len=0
-// expect: len=1
-// expect: val=42
 
 struct Counter {
     count: i32,
@@ -24,14 +22,14 @@ impl Counter {
 fn main() {
     let mut c = Counter { count: 0 };
     // &self method: shared borrow — can call multiple times
-    println!("len={}", c.get());
+    assert_eq!(c.get(), 0);
 
     // &mut self method: mutable borrow — OK because no conflicting borrows
     c.inc();
-    println!("len={}", c.get());
+    assert_eq!(c.get(), 1);
 
     // self method: moves the receiver (non-Copy struct)
     let c2 = Counter { count: 42 };
     let val = c2.into_count();
-    println!("val={}", val);
+    assert_eq!(val, 42);
 }

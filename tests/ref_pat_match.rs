@@ -1,4 +1,4 @@
-// expect: yes
+//@ run-pass
 fn foo(s: &i32) -> bool {
     match s {
         &3 => true,
@@ -8,9 +8,6 @@ fn foo(s: &i32) -> bool {
 
 fn main() {
     let x = 3;
-    if foo(&x) {
-        println!("yes");
-    } else {
-        println!("no");
-    }
+    assert!(foo(&x));
+    assert!(!foo(&5));
 }

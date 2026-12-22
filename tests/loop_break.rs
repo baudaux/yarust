@@ -1,4 +1,4 @@
-// expect: i = 5
+//@ run-pass
 fn main() {
     let mut i: i32 = 0;
     loop {
@@ -7,5 +7,5 @@ fn main() {
         }
         i = i + 1;
     }
-    println!("i = {}", i);
+    assert_eq!(i, 5);
 }

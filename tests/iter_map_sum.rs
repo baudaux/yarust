@@ -1,9 +1,9 @@
-// expect: 12
+//@ run-pass
 fn main() {
     let values = vec![1, 2, 3];
     let mut sum = 0;
     values.iter().for_each(|n| {
         sum += *n;
     });
-    println!("{}", sum * 2);
+    assert_eq!(sum * 2, 12);
 }

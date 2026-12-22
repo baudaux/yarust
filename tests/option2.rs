@@ -1,11 +1,4 @@
-// expect: unwrap = 42
-// expect: unwrap_or some = 42
-// expect: unwrap_or none = 0
-// expect: is_some = true
-// expect: is_none = true
-// expect: is_ok = true
-// expect: is_err = true
-
+//@ run-pass
 enum Option {
     None,
     Some(i32),
@@ -18,31 +11,23 @@ enum Result {
 
 fn main() {
     let a = Some(42);
-    println!("unwrap = {}", a.unwrap());
+    assert_eq!(a.unwrap(), 42);
 
     let b = Some(42);
-    println!("unwrap_or some = {}", b.unwrap_or(0));
+    assert_eq!(b.unwrap_or(0), 42);
 
     let c = None;
-    println!("unwrap_or none = {}", c.unwrap_or(0));
+    assert_eq!(c.unwrap_or(0), 0);
 
     let d = Some(1);
-    if d.is_some() {
-        println!("is_some = true");
-    }
+    assert!(d.is_some());
 
     let e = None;
-    if e.is_none() {
-        println!("is_none = true");
-    }
+    assert!(e.is_none());
 
     let f = Ok(100);
-    if f.is_ok() {
-        println!("is_ok = true");
-    }
+    assert!(f.is_ok());
 
     let g = Err(404);
-    if g.is_err() {
-        println!("is_err = true");
-    }
+    assert!(g.is_err());
 }

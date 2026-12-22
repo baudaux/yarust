@@ -1,4 +1,4 @@
-// expect: 10
+//@ run-pass
 fn ten() -> i32 { return 10; }
 fn test_fn() -> i32 {
     fn inner() -> i32 { 10 }
@@ -6,5 +6,5 @@ fn test_fn() -> i32 {
     rs()
 }
 fn main() {
-    println!("{}", test_fn());
+    assert_eq!(test_fn(), 10);
 }

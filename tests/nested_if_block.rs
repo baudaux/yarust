@@ -1,4 +1,4 @@
-// expect: 7
+//@ run-pass
 fn foo(x: i32) -> i32 {
     let y = if x > 0 {
         let a = x + 2;
@@ -9,5 +9,5 @@ fn foo(x: i32) -> i32 {
     y
 }
 fn main() {
-    println!("{}", foo(5));
+    assert_eq!(foo(5), 7);
 }

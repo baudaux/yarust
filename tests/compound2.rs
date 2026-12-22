@@ -1,8 +1,4 @@
-// expect: 11
-// expect: 9
-// expect: 4
-// expect: count = 3
-// expect: total = 6
+//@ run-pass
 struct Counter {
     count: i32,
     total: i32,
@@ -21,15 +17,15 @@ fn main() {
     arr[0] += 10;
     arr[2] *= 3;
     arr[4] -= 1;
-    println!("{}", arr[0]);
-    println!("{}", arr[2]);
-    println!("{}", arr[4]);
+    assert_eq!(arr[0], 11);
+    assert_eq!(arr[2], 9);
+    assert_eq!(arr[4], 4);
 
     // Compound assign on struct fields
     let c = Counter { count: 0, total: 0 };
     c.tick();
     c.tick();
     c.tick();
-    println!("count = {}", c.count);
-    println!("total = {}", c.total);
+    assert_eq!(c.count, 3);
+    assert_eq!(c.total, 6);
 }

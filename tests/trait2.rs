@@ -1,8 +1,4 @@
-// expect: 2 + 3 = 5
-// expect: 10 - 4 = 6
-// expect: p = (3, 7)
-// expect: origin = (0, 0)
-
+//@ run-pass
 trait Addable {
     fn add(&self, other: i32) -> i32;
 }
@@ -44,14 +40,16 @@ impl Point {
 
 fn main() {
     let v = Val { n: 2 };
-    println!("2 + 3 = {}", v.add(3));
+    assert_eq!(v.add(3), 5);
 
     let v2 = Val { n: 10 };
-    println!("10 - 4 = {}", v2.sub(4));
+    assert_eq!(v2.sub(4), 6);
 
     let p = Point::new(3, 7);
-    println!("p = ({}, {})", p.x, p.y);
+    assert_eq!(p.x, 3);
+    assert_eq!(p.y, 7);
 
     let o = Point::origin();
-    println!("origin = ({}, {})", o.x, o.y);
+    assert_eq!(o.x, 0);
+    assert_eq!(o.y, 0);
 }

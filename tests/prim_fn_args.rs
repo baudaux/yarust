@@ -1,6 +1,5 @@
+//@ run-pass
 // Test: function arguments and returns with non-i32 primitive types
-// expect: 7.500000
-// expect: 300
 
 fn add_f64(a: f64, b: f64) -> f64 {
     a + b
@@ -12,7 +11,8 @@ fn mul_i64(a: i64, b: i64) -> i64 {
 
 fn main() {
     let r = add_f64(3.0, 4.5);
-    println!("{}", r);
+    assert!(r > 7.4);
+    assert!(r < 7.6);
     let m = mul_i64(15i64, 20i64);
-    println!("{}", m);
+    assert_eq!(m, 300i64);
 }

@@ -1,4 +1,4 @@
-// expect: 25
+//@ run-pass
 fn add_ten(r: &mut i32) {
     *r += 10;
 }
@@ -6,5 +6,5 @@ fn add_ten(r: &mut i32) {
 fn main() {
     let mut x = 15;
     add_ten(&mut x);
-    println!("{}", x);
+    assert_eq!(x, 25);
 }

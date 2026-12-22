@@ -1,12 +1,9 @@
-// expect: hello
-// expect: len = 5
-// expect: hello world
-// expect: len = 11
+//@ run-pass
 fn main() {
     let mut s = String::from("hello");
-    println!("{}", s);
-    println!("len = {}", s.len());
+    assert_eq!(s, "hello");
+    assert_eq!(s.len(), 5);
     s.push_str(" world");
-    println!("{}", s);
-    println!("len = {}", s.len());
+    assert_eq!(s, "hello world");
+    assert_eq!(s.len(), 11);
 }

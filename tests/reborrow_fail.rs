@@ -1,5 +1,6 @@
+//@ check-fail
+//@ error-pattern: cannot use `r1` because it was mutably borrowed
 // Test: using original ref while reborrow is active should fail
-// expect-compile-error: cannot use `r1` because it was mutably borrowed
 
 fn main() {
     let mut x = 42;

@@ -1,11 +1,10 @@
+//@ run-pass
 // Test: u8 arithmetic and cast
-// expect: 200
-// expect: 44
 
 fn main() {
     let a: u8 = 200;
-    println!("{}", a);
+    assert_eq!(a, 200);
     let b: i32 = 300;
     let c: u8 = b as u8;
-    println!("{}", c);
+    assert_eq!(c, 44);
 }

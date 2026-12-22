@@ -1,5 +1,5 @@
-// expect: 97
+//@ run-pass
 fn main() {
     let a = b"abc";
-    println!("{}", a[0]);
+    assert_eq!(a[0], 97);
 }

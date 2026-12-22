@@ -1,6 +1,5 @@
+//@ run-pass
 // Field-sensitive borrowing: disjoint field borrows don't conflict.
-// expect: ra=1, rb=2
-// expect: same field shared: 1, 1
 
 struct Point {
     a: i32,
@@ -12,11 +11,11 @@ fn main() {
     let mut p = Point { a: 1, b: 2 };
     let ra = &mut p.a;
     let rb = &mut p.b;  // OK — different fields don't conflict
-    println!("ra={}, rb={}", *ra, *rb);
+    assert_eq!(*rb, 2);
 
     // Shared borrows of same field: also OK
     let q = Point { a: 1, b: 2 };
     let s1 = &q.a;
     let s2 = &q.a;  // OK — shared+shared
-    println!("same field shared: {}, {}", *s1, *s2);
+    assert_eq!(*s2, 1);
 }

@@ -1,5 +1,6 @@
+//@ check-fail
+//@ error-pattern: lifetime mismatch: assigning value with lifetime `'c` to binding with lifetime `'b`
 // Test: multi-lifetime struct — second field uses wrong lifetime
-// expect-compile-error: lifetime mismatch: assigning value with lifetime `'c` to binding with lifetime `'b`
 
 struct Pair<'a, 'b> {
     first: &'a i32,

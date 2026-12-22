@@ -1,9 +1,7 @@
-// expect: true
-// expect: false
-
+//@ run-pass
 fn main() {
     let a = true;
     let b = false;
-    println!("{}", a);
-    println!("{}", b);
+    assert_eq!(a, true);
+    assert_eq!(b, false);
 }

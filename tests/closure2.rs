@@ -1,8 +1,4 @@
-// expect: classify(5) = 1
-// expect: classify(-3) = -1
-// expect: classify(0) = 0
-// expect: sum of squares 1..5 = 55
-// expect: mul3(add1(4)) = 15
+//@ run-pass
 fn main() {
     // Multi-statement closure with block body
     let classify = |x: i32| {
@@ -15,9 +11,9 @@ fn main() {
         }
     };
 
-    println!("classify(5) = {}", classify(5));
-    println!("classify(-3) = {}", classify(-3));
-    println!("classify(0) = {}", classify(0));
+    assert_eq!(classify(5), 1);
+    assert_eq!(classify(-3), -1);
+    assert_eq!(classify(0), 0);
 
     // Closure used in a loop
     let square = |n: i32| n * n;
@@ -27,10 +23,10 @@ fn main() {
         sum = sum + square(i);
         i = i + 1;
     }
-    println!("sum of squares 1..5 = {}", sum);
+    assert_eq!(sum, 55);
 
     // Chained closures
     let add1 = |x: i32| x + 1;
     let mul3 = |x: i32| x * 3;
-    println!("mul3(add1(4)) = {}", mul3(add1(4)));
+    assert_eq!(mul3(add1(4)), 15);
 }

@@ -141,6 +141,16 @@ export class Resolver {
     this.variantToEnum.set("Some", "Option");
     this.variantArity.set("Option::None", 0);
     this.variantArity.set("Option::Some", 1);
+
+    // Built-in Result enum (prelude)
+    const resVars = new Array<string>();
+    resVars.push("Ok");
+    resVars.push("Err");
+    this.enums.set("Result", resVars);
+    this.variantToEnum.set("Ok", "Result");
+    this.variantToEnum.set("Err", "Result");
+    this.variantArity.set("Result::Ok", 1);
+    this.variantArity.set("Result::Err", 1);
   }
 
   // ── Entry point ──────────────────────────────────────────────────────────

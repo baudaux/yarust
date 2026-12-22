@@ -1,8 +1,4 @@
-// expect: abs(-5) = 5
-// expect: abs(3) = 3
-// expect: negative
-// expect: zero
-// expect: positive
+//@ run-pass
 fn abs(x: i32) -> i32 {
     if x < 0 { -x } else { x }
 }
@@ -18,9 +14,9 @@ fn classify(n: i32) -> &str {
 }
 
 fn main() {
-    println!("abs(-5) = {}", abs(-5));
-    println!("abs(3) = {}", abs(3));
-    println!("{}", classify(-10));
-    println!("{}", classify(0));
-    println!("{}", classify(42));
+    assert_eq!(abs(-5), 5);
+    assert_eq!(abs(3), 3);
+    assert_eq!(classify(-10), "negative");
+    assert_eq!(classify(0), "zero");
+    assert_eq!(classify(42), "positive");
 }

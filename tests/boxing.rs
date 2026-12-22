@@ -1,8 +1,4 @@
-// expect: boxed = 42
-// expect: deref = 42
-// expect: after set = 100
-// expect: sum = 30
-// expect: p.x = 3, p.y = 4
+//@ run-pass
 fn sum_boxed(a: Box<i32>, b: Box<i32>, c: Box<i32>) -> i32 {
     *a + *b + *c
 }
@@ -15,20 +11,21 @@ struct Point {
 fn main() {
     // Basic Box::new and deref
     let b = Box::new(42);
-    println!("boxed = {}", b);
-    println!("deref = {}", *b);
+    assert_eq!(*b, 42);
+    assert_eq!(*b, 42);
 
     // Mutation through box
     let mut b2 = Box::new(50);
     *b2 = 100;
-    println!("after set = {}", *b2);
+    assert_eq!(*b2, 100);
 
     // Pass Box to function
     let x = Box::new(10);
     let y = Box::new(20);
-    println!("sum = {}", sum_boxed(x, y, Box::new(0)));
+    assert_eq!(sum_boxed(x, y, Box::new(0)), 30);
 
     // Box a struct
     let p = Box::new(Point { x: 3, y: 4 });
-    println!("p.x = {}, p.y = {}", p.x, p.y);
+    assert_eq!(p.x, 3);
+    assert_eq!(p.y, 4);
 }

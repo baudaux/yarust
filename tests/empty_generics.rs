@@ -1,9 +1,9 @@
-// expect: 42
+//@ run-pass
 struct S;
 impl S {
     fn val() -> i32 { 42 }
 }
 fn main() {
     let _s = S;
-    println!("{}", S::val());
+    assert_eq!(S::val(), 42);
 }

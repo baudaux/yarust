@@ -1,4 +1,4 @@
-// expect: count = 3
+//@ run-pass
 struct Counter {
     val: i32,
 }
@@ -22,5 +22,5 @@ fn main() {
     c.inc();
     c.inc();
     c.inc();
-    println!("count = {}", c.get());
+    assert_eq!(c.get(), 3);
 }

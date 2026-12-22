@@ -417,6 +417,44 @@
   - to_string.rs — `42.to_string()` → "42"
   - autobind.rs — `x.to_string()` with println
 
+- [x] Const-to-const evaluation — recursive compile-time expression evaluation (`const RANGE: i32 = MAX - MIN`)
+  - `constEval()` handles literals, ident references to other consts, binary/unary ops, parens
+  - const_expr.rs — const arithmetic, clamping with const bounds
+
+- [x] Variable shadowing — `let x = x + 1` reads old binding, defines new one
+  - Reordered let codegen: generate init before defining binding in scope
+  - shadowing.rs — same-scope and nested-block shadowing
+
+- [x] Forward function references / mutual recursion
+  - Pre-declare WASM function stubs during `collectItem` via `mod.addFunc()`
+  - `WasmModule.addFunc()` returns existing stub if already declared
+  - recursion_mutual.rs — `is_even`/`is_odd` mutual recursion
+
+- [x] Consuming-self method chaining (`Builder::new().set_x(10).set_y(20)`)
+  - Method call receiver type inference for `ND_CALL_EXPR` and `ND_METHOD_EXPR` receivers
+  - impl_method_chain.rs — builder pattern with by-value self
+
+- [x] Functional struct update syntax (`Point { x: 10, ..p1 }`)
+  - `genStructLit` copies all fields from `se.rest` base expression before explicit overrides
+  - struct_update.rs — partial and full struct updates
+
+- [x] Default trait methods
+  - `traitItems` map stores trait AST nodes; `genImpl` injects default methods not overridden
+  - Pre-declares default methods during `collectItem` for forward references
+  - trait_default.rs — inherited and overridden default methods
+
+- [x] Built-in `Result<T,E>` enum with `Ok`/`Err` constructors
+  - Registered in both codegen and resolver prelude (like `Option`)
+  - `is_ok()`, `is_err()` methods
+  - enum_option_result.rs — Option chaining, Result construction and status checks
+
+- [x] Struct-like enum variants (`Circle { radius: i32 }`)
+  - `genStructEnumVariant()` for construction with named fields
+  - Struct-like enum variant pattern matching in `genMatchArms`
+  - struct_in_enum.rs — struct-like variant construction and pattern matching
+
+- [x] Unit struct type inference — `inferExprType` recognizes unit struct idents (e.g., `Dog`) as `StructTy`
+
 ## In Progress / Next
 
 ## Pending — Borrow Checker / Lifetimes (deeper architecture)

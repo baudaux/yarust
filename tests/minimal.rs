@@ -1,3 +1,3 @@
-// expect: 
+//@ run-pass
 fn main() {
 }

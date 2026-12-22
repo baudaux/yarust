@@ -1,10 +1,9 @@
-// expect: hello, world
-// expect: hello, Rust
-fn greet(name: &str) {
-    println!("hello, {}", name);
+//@ run-pass
+fn greet(name: &str) -> &str {
+    name
 }
 
 fn main() {
-    greet("world");
-    greet("Rust");
+    assert_eq!(greet("world"), "world");
+    assert_eq!(greet("Rust"), "Rust");
 }

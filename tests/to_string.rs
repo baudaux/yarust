@@ -1,6 +1,6 @@
-// expect: 42
+//@ run-pass
 fn main() {
     let x = 42;
     let s = x.to_string();
-    println!("{}", s);
+    assert_eq!(s, "42");
 }

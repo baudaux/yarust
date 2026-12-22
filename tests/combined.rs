@@ -1,6 +1,4 @@
-// expect: area = 40
-// expect: shape: triangle
-// expect: total = 120
+//@ run-pass
 enum Shape {
     Circle,
     Square,
@@ -33,10 +31,10 @@ fn shape_name(s: Shape) -> &str {
 
 fn main() {
     let d: Dims = Dims::new(8, 5);
-    println!("area = {}", d.area());
+    assert_eq!(d.area(), 40);
 
     let s: Shape = Shape::Triangle;
-    println!("shape: {}", shape_name(s));
+    assert_eq!(shape_name(s), "triangle");
 
     let mut total: i32 = 0;
     let mut i: i32 = 0;
@@ -47,5 +45,5 @@ fn main() {
         total += d.area();
         i += 1;
     }
-    println!("total = {}", total);
+    assert_eq!(total, 120);
 }

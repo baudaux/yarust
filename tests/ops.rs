@@ -1,9 +1,4 @@
-// expect: p1 + p2 = (4, 6)
-// expect: p1 - p2 = (-2, -2)
-// expect: p1 * 3 = (3, 6)
-// expect: p1 == p1: true
-// expect: p1 == p2: false
-
+//@ run-pass
 struct Point {
     x: i32,
     y: i32,
@@ -44,23 +39,17 @@ fn main() {
     let p2 = Point::new(3, 4);
 
     let sum = p1 + p2;
-    println!("p1 + p2 = ({}, {})", sum.x, sum.y);
+    assert_eq!(sum.x, 4);
+    assert_eq!(sum.y, 6);
 
     let diff = p1 - p2;
-    println!("p1 - p2 = ({}, {})", diff.x, diff.y);
+    assert_eq!(diff.x, -2);
+    assert_eq!(diff.y, -2);
 
     let scaled = p1 * 3;
-    println!("p1 * 3 = ({}, {})", scaled.x, scaled.y);
+    assert_eq!(scaled.x, 3);
+    assert_eq!(scaled.y, 6);
 
-    if p1 == p1 {
-        println!("p1 == p1: true");
-    } else {
-        println!("p1 == p1: false");
-    }
-
-    if p1 == p2 {
-        println!("p1 == p2: true");
-    } else {
-        println!("p1 == p2: false");
-    }
+    assert!(p1 == p1);
+    assert!(!(p1 == p2));
 }

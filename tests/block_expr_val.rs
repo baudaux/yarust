@@ -1,9 +1,9 @@
-// expect: 42
+//@ run-pass
 fn main() {
     let x = {
         let a = 40;
         let b = 2;
         a + b
     };
-    println!("{}", x);
+    assert_eq!(x, 42);
 }

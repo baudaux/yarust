@@ -1,12 +1,4 @@
-// expect: === Stack Calculator ===
-// expect: push 10
-// expect: push 20
-// expect: push 30
-// expect: pop: Some(30)
-// expect: sum = 30
-// expect: stack size = 3
-// expect: doubled: [20, 40]
-
+//@ run-pass
 enum Option {
     None,
     Some(i32),
@@ -46,20 +38,17 @@ fn double<T>(x: T) -> T {
 }
 
 fn main() {
-    println!("=== Stack Calculator ===");
-
     let mut s = Stack::new();
     s.push(10);
-    println!("push 10");
     s.push(20);
-    println!("push 20");
     s.push(30);
-    println!("push 30");
+    assert_eq!(s.size(), 3);
 
-    let top = s.pop();
-    if let Some(v) = top {
-        println!("pop: Some({})", v);
+    let mut top_val = 0;
+    if let Some(v) = s.pop() {
+        top_val = v;
     }
+    assert_eq!(top_val, 30);
 
     // Sum elements with for loop
     let nums = vec![10, 20];
@@ -67,8 +56,7 @@ fn main() {
     for n in nums {
         sum = sum + n;
     }
-    println!("sum = {}", sum);
-    println!("stack size = {}", s.size());
+    assert_eq!(sum, 30);
 
     // Generics + Vec
     let vals = vec![10, 20];
@@ -78,5 +66,6 @@ fn main() {
         doubled.push(double(vals[i]));
         i = i + 1;
     }
-    println!("doubled: [{}, {}]", doubled[0], doubled[1]);
+    assert_eq!(doubled[0], 20);
+    assert_eq!(doubled[1], 40);
 }

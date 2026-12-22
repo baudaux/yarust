@@ -1,6 +1,5 @@
+//@ run-pass
 // Test: #[derive(Clone)] — clone creates independent copy
-// expect: 10
-// expect: 10
 
 #[derive(Clone)]
 struct Num {
@@ -10,6 +9,6 @@ struct Num {
 fn main() {
     let a = Num { val: 10 };
     let b = a.clone();
-    println!("{}", a.val);
-    println!("{}", b.val);
+    assert_eq!(a.val, 10);
+    assert_eq!(b.val, 10);
 }

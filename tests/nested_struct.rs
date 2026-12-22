@@ -1,6 +1,5 @@
+//@ run-pass
 // Test: struct containing another struct
-// expect: 3
-// expect: 7
 
 struct Point {
     x: i32,
@@ -19,6 +18,6 @@ fn main() {
         width: 10,
         height: 5,
     };
-    println!("{}", r.origin.x);
-    println!("{}", r.origin.y);
+    assert_eq!(r.origin.x, 3);
+    assert_eq!(r.origin.y, 7);
 }

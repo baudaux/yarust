@@ -1,22 +1,16 @@
-// expect: len = 0
-// expect: len = 3
-// expect: v[0] = 10
-// expect: v[1] = 20
-// expect: v[2] = 30
-// expect: sum = 60
-
+//@ run-pass
 fn main() {
     let mut v: Vec<i32> = Vec::new();
-    println!("len = {}", v.len());
+    assert_eq!(v.len(), 0);
 
     v.push(10);
     v.push(20);
     v.push(30);
-    println!("len = {}", v.len());
+    assert_eq!(v.len(), 3);
 
-    println!("v[0] = {}", v[0]);
-    println!("v[1] = {}", v[1]);
-    println!("v[2] = {}", v[2]);
+    assert_eq!(v[0], 10);
+    assert_eq!(v[1], 20);
+    assert_eq!(v[2], 30);
 
     let mut sum = 0;
     let mut i = 0;
@@ -24,5 +18,5 @@ fn main() {
         sum = sum + v[i];
         i = i + 1;
     }
-    println!("sum = {}", sum);
+    assert_eq!(sum, 60);
 }

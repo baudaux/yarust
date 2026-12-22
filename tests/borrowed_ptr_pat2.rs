@@ -1,4 +1,4 @@
-// expect: 3
+//@ run-pass
 fn foo(x: &i32) -> i32 {
     match x {
         &v => v,
@@ -6,5 +6,5 @@ fn foo(x: &i32) -> i32 {
 }
 fn main() {
     let a = 3;
-    println!("{}", foo(&a));
+    assert_eq!(foo(&a), 3);
 }

@@ -1,5 +1,6 @@
+//@ check-fail
+//@ error-pattern: use of moved value: `d`
 // Test: moving non-Copy value in loop should fail on second iteration
-// expect-compile-error: use of moved value: `d`
 
 struct Data { val: i32 }
 

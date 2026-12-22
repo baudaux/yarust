@@ -1,7 +1,4 @@
-// expect: sum = 60
-// expect: point = (10, 20)
-// expect: id = 42
-
+//@ run-pass
 type Int = i32;
 type Pair = (i32, i32);
 
@@ -17,12 +14,13 @@ fn main() {
     let a: Int = 10;
     let b: Int = 20;
     let c: Int = 30;
-    println!("sum = {}", add(a, add(b, c)));
+    assert_eq!(add(a, add(b, c)), 60);
 
     let (x, y) = make_pair(10, 20);
-    println!("point = ({}, {})", x, y);
+    assert_eq!(x, 10);
+    assert_eq!(y, 20);
 
     type Id = i32;
     let id: Id = 42;
-    println!("id = {}", id);
+    assert_eq!(id, 42);
 }

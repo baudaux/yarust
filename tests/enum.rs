@@ -1,6 +1,4 @@
-// expect: red = 1
-// expect: green = 2
-// expect: blue = 3
+//@ run-pass
 enum Color {
     Red,
     Green,
@@ -20,7 +18,7 @@ fn main() {
     let r: Color = Color::Red;
     let g: Color = Color::Green;
     let b: Color = Color::Blue;
-    println!("red = {}", color_code(r));
-    println!("green = {}", color_code(g));
-    println!("blue = {}", color_code(b));
+    assert_eq!(color_code(r), 1);
+    assert_eq!(color_code(g), 2);
+    assert_eq!(color_code(b), 3);
 }

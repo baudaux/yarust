@@ -1,4 +1,4 @@
-// expect: eq
+//@ run-pass
 fn main() {
     let a = [1, 2, 3];
     let b = [1, 2, 3];
@@ -10,9 +10,5 @@ fn main() {
         }
         i += 1;
     }
-    if eq {
-        println!("eq");
-    } else {
-        println!("ne");
-    }
+    assert!(eq);
 }

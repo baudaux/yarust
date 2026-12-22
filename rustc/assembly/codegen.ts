@@ -15,7 +15,7 @@ import {
   IfExpr, IfLetExpr, MatchExpr, LoopExpr, WhileExpr, ForExpr,
   ReturnExpr, BreakExpr, ContinueExpr,
   AssignExpr, AssignOpExpr, RefExpr, CastExpr,
-  ClosureExpr, TupleExpr, ArrayExpr, StructExpr, RangeExpr,
+  ClosureExpr, TupleExpr, ArrayExpr, StructExpr, StructFieldInit, RangeExpr,
   TryExpr, MacroCallExpr, ParenExpr, UnsafeExpr, WhileLetExpr,
   ND_LIT_EXPR, ND_IDENT_EXPR, ND_PATH_EXPR, ND_BINARY_EXPR, ND_UNARY_EXPR,
   ND_CALL_EXPR, ND_METHOD_EXPR, ND_FIELD_EXPR, ND_INDEX_EXPR, ND_BLOCK_EXPR,
@@ -170,6 +170,9 @@ export class Codegen {
   // Loop label stacks for break/continue (absolute cf depths)
   breakDepths: Array<i32>;
   continueDepths: Array<i32>;
+  breakLabels: Array<string>;
+  continueLabels: Array<string>;
+  forLoopValueVars: Set<string>;
   loopDepth: i32;
   cfDepth: i32;  // current control-flow nesting depth
 
@@ -226,6 +229,9 @@ export class Codegen {
   // Function table indices: function name -> table index (for call_indirect)
   funcTableIndices: Map<string, i32>;
 
+  // Trait items: trait name -> TraitItem AST node (for default method injection)
+  traitItems: Map<string, TraitItem>;
+
   constructor() {
     this.mod = new WasmModule();
     this.tyCtx = new TyCtx();
@@ -236,6 +242,9 @@ export class Codegen {
     this.errors = new Array<string>();
     this.breakDepths = new Array<i32>();
     this.continueDepths = new Array<i32>();
+    this.breakLabels = new Array<string>();
+    this.continueLabels = new Array<string>();
+    this.forLoopValueVars = new Set<string>();
     this.loopDepth = 0;
     this.cfDepth = 0;
     this.curFunc = null;
@@ -259,6 +268,7 @@ export class Codegen {
     this.copyTypes = new Set<string>();
     this.promotedLocals = new Map<string, i32>();
     this.funcTableIndices = new Map<string, i32>();
+    this.traitItems = new Map<string, TraitItem>();
   }
 
   // ── Entry point ─────────────────────────────────────────────────────────
@@ -281,10 +291,30 @@ export class Codegen {
       const noneVd = new VariantDef("None", 0);
       optEd.variants.push(noneVd);
       const someVd = new VariantDef("Some", 1);
-      someVd.fields.push(new FieldDef("0", I32_TY));
+      const someFd = new FieldDef("0", I32_TY);
+      someFd.offset = 4;
+      someVd.fields.push(someFd);
       optEd.variants.push(someVd);
       optEd.size = 8;
       optEd.align = 4;
+    }
+
+    // Register built-in Result<T,E> enum: Ok(tag=0), Err(tag=1)
+    // Size = 8: 4 bytes tag + 4 bytes data
+    if (this.tyCtx.findEnum("Result") == null) {
+      const resEd = this.tyCtx.addEnum("Result");
+      const okVd = new VariantDef("Ok", 0);
+      const okFd = new FieldDef("0", I32_TY);
+      okFd.offset = 4;
+      okVd.fields.push(okFd);
+      resEd.variants.push(okVd);
+      const errVd = new VariantDef("Err", 1);
+      const errFd = new FieldDef("0", I32_TY);
+      errFd.offset = 4;
+      errVd.fields.push(errFd);
+      resEd.variants.push(errVd);
+      resEd.size = 8;
+      resEd.align = 4;
     }
 
     // First pass: collect all definitions
@@ -392,11 +422,18 @@ export class Codegen {
         }
         // Register function signature with qualified name
         const params = new Array<Ty>();
+        const paramWasm = new Array<i32>();
         for (let i = 0; i < fn_.params.length; i++) {
-          params.push(this.resolveTypeSyntax(fn_.params[i].ty));
+          const ty = this.resolveTypeSyntax(fn_.params[i].ty);
+          params.push(ty);
+          paramWasm.push(this.tyToWasm(ty));
         }
         const ret = fn_.retType != null ? this.resolveTypeSyntax(fn_.retType!) : UNIT_TY;
         this.tyCtx.addFn(qualName, params, ret);
+        // Pre-declare WASM function stub for forward references
+        const retWasm = ret.kind == TY_UNIT ? WT_VOID : this.tyToWasm(ret);
+        this.mod.addFunc(qualName, paramWasm, retWasm);
+        this.funcReturnsValue.set(qualName, ret.kind != TY_UNIT);
         // Collect nested items from function body
         if (fn_.body != null) {
           this.collectBlockItems(fn_.body!);
@@ -425,18 +462,20 @@ export class Codegen {
         for (let i = 0; i < e.variants.length; i++) {
           const v = e.variants[i];
           if (v.discriminant != null) {
-            const dExpr = v.discriminant!;
-            if (dExpr.nd == ND_LIT_EXPR) {
-              disc = (dExpr as LitExpr).intVal as i32;
-            }
+            disc = this.evalConstI32(v.discriminant!);
           }
           const vd = new VariantDef(v.name, disc);
-          // Collect variant fields (tuple or named)
+          // Collect variant fields (tuple or named) with proper sizes/offsets
           let varDataSize: i32 = 0;
           for (let fi = 0; fi < v.fields.length; fi++) {
             const fTy = this.resolveTypeSyntax(v.fields[fi].ty);
-            vd.fields.push(new FieldDef(v.fields[fi].name, fTy));
-            varDataSize += 4; // each field is i32-sized
+            const fd = new FieldDef(v.fields[fi].name, fTy);
+            const fSize = this.tyCtx.sizeOf(fTy);
+            const fAlign = this.tyCtx.alignOf(fTy);
+            varDataSize = (varDataSize + fAlign - 1) & ~(fAlign - 1);
+            fd.offset = 4 + varDataSize; // offset from start of enum (after tag)
+            vd.fields.push(fd);
+            varDataSize += fSize;
           }
           if (varDataSize > maxDataSize) maxDataSize = varDataSize;
           ed.variants.push(vd);
@@ -457,9 +496,11 @@ export class Codegen {
         if (traitName == "Drop" && selfName != "") this.dropTypes.add(qualSelfName);
         if (traitName == "Copy" && selfName != "") this.copyTypes.add(qualSelfName);
         const expectedMethod = this.traitExpectedMethod(traitName);
+        const implMethodNames = new Set<string>();
         for (let i = 0; i < impl_.items.length; i++) {
           if (impl_.items[i].nd == ND_FN_ITEM) {
             const fn_ = impl_.items[i] as FnItem;
+            implMethodNames.add(fn_.name);
             // Validate: if trait impl, method name must match
             if (expectedMethod != "" && fn_.name != expectedMethod) {
               this.errors.push("impl " + traitName + " for " + selfName + ": expected method `" + expectedMethod + "`, found `" + fn_.name + "`");
@@ -476,11 +517,27 @@ export class Codegen {
             this.collectItem(impl_.items[i]);
           }
         }
+        // Pre-declare default trait methods not overridden
+        if (traitName != "" && this.traitItems.has(traitName)) {
+          const trait_ = this.traitItems.get(traitName);
+          for (let ti = 0; ti < trait_.items.length; ti++) {
+            if (trait_.items[ti].nd == ND_FN_ITEM) {
+              const trFn = trait_.items[ti] as FnItem;
+              if (trFn.body != null && !implMethodNames.has(trFn.name)) {
+                const origName = trFn.name;
+                trFn.name = selfName + "::" + origName;
+                this.collectItem(trFn);
+                trFn.name = origName;
+              }
+            }
+          }
+        }
         break;
       }
       case ND_TRAIT_ITEM: {
         const tr = node as TraitItem;
         this.tyCtx.addTrait(tr.name);
+        this.traitItems.set(tr.name, tr);
         break;
       }
       case ND_MOD_ITEM: {
@@ -511,9 +568,9 @@ export class Codegen {
       }
       case ND_CONST_ITEM: {
         const ci = node as ConstItem;
-        if (ci.value != null && ci.value!.nd == ND_LIT_EXPR) {
-          const lit = ci.value! as LitExpr;
-          this.constants.set(ci.name, i32(lit.intVal));
+        if (ci.value != null) {
+          const cv = this.constEval(ci.value!);
+          if (cv >= -2147483648) this.constants.set(ci.name, cv);
         }
         break;
       }
@@ -545,6 +602,49 @@ export class Codegen {
         break;
       }
     }
+  }
+
+  // Compile-time constant evaluation
+  private constEval(expr: ExprNode): i32 {
+    if (expr.nd == ND_LIT_EXPR) {
+      return i32((expr as LitExpr).intVal);
+    }
+    if (expr.nd == ND_IDENT_EXPR) {
+      const name = (expr as IdentExpr).name;
+      if (this.constants.has(name)) return this.constants.get(name);
+      return -2147483648; // sentinel: cannot evaluate
+    }
+    if (expr.nd == ND_BINARY_EXPR) {
+      const bin = expr as BinaryExpr;
+      const l = this.constEval(bin.lhs);
+      const r = this.constEval(bin.rhs);
+      if (l < -2147483647 || r < -2147483647) return -2147483648;
+      switch (bin.op) {
+        case BOP_ADD: return l + r;
+        case BOP_SUB: return l - r;
+        case BOP_MUL: return l * r;
+        case BOP_DIV: return r != 0 ? l / r : 0;
+        case BOP_REM: return r != 0 ? l % r : 0;
+        case BOP_BITAND: return l & r;
+        case BOP_BITOR: return l | r;
+        case BOP_BITXOR: return l ^ r;
+        case BOP_SHL: return l << r;
+        case BOP_SHR: return l >> r;
+        default: return -2147483648;
+      }
+    }
+    if (expr.nd == ND_UNARY_EXPR) {
+      const un = expr as UnaryExpr;
+      const v = this.constEval(un.operand);
+      if (v < -2147483647) return -2147483648;
+      if (un.op == UOP_NEG) return -v;
+      if (un.op == UOP_NOT) return ~v;
+      return -2147483648;
+    }
+    if (expr.nd == ND_PAREN_EXPR) {
+      return this.constEval((expr as ParenExpr).inner);
+    }
+    return -2147483648;
   }
 
   // Infer struct type name from an initializer expression
@@ -897,9 +997,9 @@ export class Codegen {
       case ND_USE_ITEM:    this.genUse(node as UseItem); break;
       case ND_CONST_ITEM: {
         const ci = node as ConstItem;
-        if (ci.value != null && ci.value!.nd == ND_LIT_EXPR) {
-          const lit = ci.value! as LitExpr;
-          this.constants.set(ci.name, i32(lit.intVal));
+        if (ci.value != null) {
+          const cv = this.constEval(ci.value!);
+          if (cv >= -2147483648) this.constants.set(ci.name, cv);
         }
         break;
       }
@@ -936,10 +1036,25 @@ export class Codegen {
     for (let i = 0; i < fn_.params.length; i++) {
       const p = fn_.params[i];
       const ty = this.resolveTypeSyntax(p.ty);
-      // Extract name from pattern — simple ident only for now
-      const name = this.patName(p.pat);
-      const local = this.scope.define(name, i, ty);
-      if (ty.kind == TY_FN && p.ty.nd == ND_FN_TYPE) local.isFnPtr = true;
+      if (p.pat.nd == ND_TUPLE_PAT) {
+        // Tuple destructuring in function parameter: (x, y): (i32, i32)
+        const tp = p.pat as TuplePat;
+        for (let ei = 0; ei < tp.elems.length; ei++) {
+          const elemName = this.patName(tp.elems[ei]);
+          if (elemName != "_") {
+            const elemLocal = func.addLocal(WT_I32);
+            this.scope.define(elemName, elemLocal, I32_TY);
+            func.emitLocalGet(i); // param is tuple pointer
+            func.emitI32Load(2, ei * 4);
+            func.emitLocalSet(elemLocal);
+          }
+        }
+      } else {
+        // Extract name from pattern — simple ident only for now
+        const name = this.patName(p.pat);
+        const local = this.scope.define(name, i, ty);
+        if (ty.kind == TY_FN && p.ty.nd == ND_FN_TYPE) local.isFnPtr = true;
+      }
     }
 
     // Generate body
@@ -966,6 +1081,16 @@ export class Codegen {
     const qualSelfName = this.modulePrefix + selfName;
     const prevImplType = this.currentImplType;
     this.currentImplType = qualSelfName;
+
+    // Collect names of methods explicitly provided by this impl
+    const implMethodNames = new Set<string>();
+    for (let i = 0; i < impl_.items.length; i++) {
+      if (impl_.items[i].nd == ND_FN_ITEM) {
+        implMethodNames.add((impl_.items[i] as FnItem).name);
+      }
+    }
+
+    // Generate explicitly provided methods
     for (let i = 0; i < impl_.items.length; i++) {
       if (impl_.items[i].nd == ND_FN_ITEM) {
         const fn_ = impl_.items[i] as FnItem;
@@ -976,6 +1101,25 @@ export class Codegen {
         fn_.name = origName; // restore
       }
     }
+
+    // Inject default trait methods not overridden by this impl
+    const traitName = impl_.traitRef != null ? this.typeNodeName(impl_.traitRef!) : "";
+    if (traitName != "" && this.traitItems.has(traitName)) {
+      const trait_ = this.traitItems.get(traitName);
+      for (let i = 0; i < trait_.items.length; i++) {
+        if (trait_.items[i].nd == ND_FN_ITEM) {
+          const trFn = trait_.items[i] as FnItem;
+          // Only inject if has a body (default) and not overridden
+          if (trFn.body != null && !implMethodNames.has(trFn.name)) {
+            const origName = trFn.name;
+            trFn.name = selfName + "::" + origName;
+            this.genFn(trFn);
+            trFn.name = origName;
+          }
+        }
+      }
+    }
+
     this.currentImplType = prevImplType;
   }
 
@@ -1197,6 +1341,23 @@ export class Codegen {
               }
             }
           }
+        } else if (ls.pat.nd == ND_IDENT_PAT && (ls.pat as IdentPat).isRef && ls.init != null) {
+          // let ref y = x — bind y to address of x's value
+          const ip = ls.pat as IdentPat;
+          const f = this.curFunc!;
+          const valTy = this.inferExprType(ls.init!);
+          const valSize = this.tyCtx.sizeOf(valTy);
+          const allocIdx = this.mod.findFunc("__alloc");
+          // Allocate memory for the value
+          f.emitI32Const(valSize > 0 ? valSize : 4);
+          f.emitCall(allocIdx);
+          const refPtrLocal = f.addLocal(WT_I32);
+          f.emitLocalSet(refPtrLocal);
+          // Store the value
+          f.emitLocalGet(refPtrLocal);
+          this.genExpr(ls.init!);
+          this.emitTypedStore(f, valTy, 2, 0);
+          this.scope.define(ip.name, refPtrLocal, new RefTy(valTy, ip.isMut));
         } else if (ls.init != null && ls.init!.nd == ND_CLOSURE_EXPR) {
           // Store closure for inline expansion when called
           const name = this.patName(ls.pat);
@@ -1217,10 +1378,11 @@ export class Codegen {
             let wasmTy = this.tyToWasm(ty);
             if (wasmTy == WT_VOID) wasmTy = WT_I32;
             const idx = this.curFunc!.addLocal(wasmTy);
-            const name = this.patName(ls.pat);
-            this.scope.define(name, idx, ty);
+            // Generate init BEFORE defining name (for shadowing: let x = x + 1)
             this.genExpr(ls.init!);
             this.curFunc!.emitLocalSet(idx);
+            const name = this.patName(ls.pat);
+            this.scope.define(name, idx, ty);
           }
         } else {
           let ty: Ty;
@@ -1235,16 +1397,17 @@ export class Codegen {
           if (wasmTy == WT_VOID) wasmTy = WT_I32; // locals cannot be void
           const idx = this.curFunc!.addLocal(wasmTy);
           const name = this.patName(ls.pat);
+          // Generate init BEFORE defining name (for shadowing: let x = x + 1)
+          if (ls.init != null) {
+            this.genExpr(ls.init!);
+            this.curFunc!.emitLocalSet(idx);
+          }
           // Detect struct type for Drop support
           const sType = this.inferStructType(ls.init);
           if (sType != "") {
             this.scope.defineWithStructType(name, idx, ty, sType);
           } else {
             this.scope.define(name, idx, ty);
-          }
-          if (ls.init != null) {
-            this.genExpr(ls.init!);
-            this.curFunc!.emitLocalSet(idx);
           }
         }
         break;
@@ -1287,7 +1450,7 @@ export class Codegen {
       case ND_FOR_EXPR:      this.genFor(expr as ForExpr); break;
       case ND_RETURN_EXPR:   this.genReturn(expr as ReturnExpr); break;
       case ND_BREAK_EXPR:    this.genBreak(expr as BreakExpr); break;
-      case ND_CONTINUE_EXPR: this.genContinue(); break;
+      case ND_CONTINUE_EXPR: this.genContinue(expr as ContinueExpr); break;
       case ND_ASSIGN_EXPR:   this.genAssign(expr as AssignExpr); break;
       case ND_ASSIGN_OP_EXPR: this.genAssignOp(expr as AssignOpExpr); break;
       case ND_REF_EXPR:      this.genRef(expr as RefExpr); break;
@@ -1383,7 +1546,7 @@ export class Codegen {
         f.emitI32Const(lit.intVal == 1 ? 1 : 0);
         break;
       case LIT_CHAR:
-        f.emitI32Const(0); // TODO: proper char conversion
+        f.emitI32Const(i32(lit.intVal));
         break;
       case LIT_BYTE:
         f.emitI32Const(0); // TODO: proper byte conversion
@@ -1760,6 +1923,14 @@ export class Codegen {
           return;
         }
       }
+      // Check if operand is a for-loop variable holding a value directly (not a pointer)
+      if (un.operand.nd == ND_IDENT_EXPR) {
+        const identName = (un.operand as IdentExpr).name;
+        if (this.forLoopValueVars.has(identName)) {
+          this.genExpr(un.operand);
+          return;
+        }
+      }
       // For primitives and Box<primitive>: load i32 from the pointer
       this.genExpr(un.operand);
       f.emitI32Load(2, 0);
@@ -1788,9 +1959,19 @@ export class Codegen {
         }
         break;
       }
-      case UOP_NOT:
-        f.emitOp(0x45); // i32.eqz
+      case UOP_NOT: {
+        const notTy = this.inferExprType(un.operand);
+        if (notTy.kind == TY_BOOL) {
+          f.emitOp(0x45); // i32.eqz — logical NOT for booleans
+        } else if (this.isI64Ty(notTy)) {
+          f.emitI64Const(-1);
+          f.emitOp(0x83); // i64.xor — bitwise NOT for i64
+        } else {
+          f.emitI32Const(-1);
+          f.emitOp(0x73); // i32.xor — bitwise NOT for integers
+        }
         break;
+      }
     }
   }
 
@@ -1902,6 +2083,24 @@ export class Codegen {
       if (evResult != null) {
         this.genEnumVariantAlloc(evResult!.ed, evResult!.vd, call.args);
         return;
+      }
+    }
+
+    // Check for qualified variant constructor: Either::Left(x), Foo::Foo(1)
+    if (call.callee.nd == ND_PATH_EXPR) {
+      const pe = call.callee as PathExpr;
+      if (pe.segments.length == 2) {
+        const enumName = pe.segments[0].name;
+        const varName = pe.segments[1].name;
+        const ed = this.tyCtx.findEnum(enumName);
+        if (ed != null) {
+          for (let vi = 0; vi < ed!.variants.length; vi++) {
+            if (ed!.variants[vi].name == varName) {
+              this.genEnumVariantAlloc(ed!, ed!.variants[vi], call.args);
+              return;
+            }
+          }
+        }
       }
     }
 
@@ -2107,10 +2306,27 @@ export class Codegen {
     // Evaluate args and bind to closure params
     for (let i = 0; i < cl.params.length && i < args.length; i++) {
       this.genExpr(args[i]);
-      const paramName = this.patName(cl.params[i].pat);
-      const local = f.addLocal(WT_I32);
-      this.scope.define(paramName, local, I32_TY);
-      f.emitLocalSet(local);
+      if (cl.params[i].pat.nd == ND_TUPLE_PAT) {
+        // Tuple destructuring in closure parameter
+        const tp = cl.params[i].pat as TuplePat;
+        const tmpLocal = f.addLocal(WT_I32);
+        f.emitLocalSet(tmpLocal);
+        for (let ei = 0; ei < tp.elems.length; ei++) {
+          const elemName = this.patName(tp.elems[ei]);
+          if (elemName != "_") {
+            const elemLocal = f.addLocal(WT_I32);
+            this.scope.define(elemName, elemLocal, I32_TY);
+            f.emitLocalGet(tmpLocal);
+            f.emitI32Load(2, ei * 4);
+            f.emitLocalSet(elemLocal);
+          }
+        }
+      } else {
+        const paramName = this.patName(cl.params[i].pat);
+        const local = f.addLocal(WT_I32);
+        this.scope.define(paramName, local, I32_TY);
+        f.emitLocalSet(local);
+      }
     }
     // Generate closure body
     this.genExpr(cl.body);
@@ -2762,6 +2978,16 @@ export class Codegen {
       // Chained field access: resolve through field types
       const sd = this.resolveFieldStructDef(mc.receiver);
       if (sd != null) typeName = sd!.name;
+    } else if (mc.receiver.nd == ND_CALL_EXPR || mc.receiver.nd == ND_METHOD_EXPR) {
+      // Chained calls: Builder::new().set_x(10) — infer return type
+      let recvTy = this.inferExprType(mc.receiver);
+      if (recvTy.kind == TY_REF) recvTy = (recvTy as RefTy).inner;
+      if (recvTy.kind == TY_STRUCT) {
+        const sd = this.tyCtx.findStruct((recvTy as StructTy).name);
+        if (sd != null) typeName = sd!.name;
+      } else if (recvTy.kind == TY_ENUM) {
+        typeName = (recvTy as EnumTy).name;
+      }
     }
     // Try Type::method first, then bare method name
     let funcIdx: i32 = -1;
@@ -2952,10 +3178,36 @@ export class Codegen {
     }
 
     if (pat.nd == ND_IDENT_PAT) {
+      const name = (pat as IdentPat).name;
+      // Check if the ident is a known unit enum variant (e.g., None)
+      const unitEvr = this.findUnitVariantByName(name);
+      if (unitEvr != null && unitEvr!.vd.fields.length == 0) {
+        // Compare tag for unit variant
+        f.emitLocalGet(scrLocal);
+        if (unitEvr!.ed.size > 4) f.emitI32Load(2, 0);
+        f.emitI32Const(unitEvr!.vd.tag);
+        f.emitI32Eq();
+        f.emitIf(WT_I32);
+        this.cfDepth++;
+        this.genBlock(il.thenBlock, true);
+        if (il.elseExpr != null) {
+          f.emitElse();
+          if (il.elseExpr! instanceof BlockExpr) {
+            this.genBlock(il.elseExpr! as BlockExpr, true);
+          } else {
+            this.genExpr(il.elseExpr!);
+          }
+        } else {
+          f.emitElse();
+          f.emitI32Const(0);
+        }
+        f.emitEnd();
+        this.cfDepth--;
+        return;
+      }
       // if let x = expr { then } — always matches, binds x
       const prevScope = this.scope;
       this.scope = new Scope(prevScope);
-      const name = (pat as IdentPat).name;
       const local = f.addLocal(WT_I32);
       this.scope.define(name, local, I32_TY);
       f.emitLocalGet(scrLocal);
@@ -2976,6 +3228,38 @@ export class Codegen {
         if (lp.isNeg) val = -val;
         f.emitI32Const(val);
         f.emitI32Eq();
+        emittedCond = true;
+      }
+    } else if (pat.nd == ND_RANGE_PAT) {
+      const rp = pat as RangePat;
+      if (rp.lo != null && rp.hi != null) {
+        let isUnsigned = false;
+        if (rp.lo!.nd == ND_LIT_PAT && (rp.lo! as LitPat).expr.nd == ND_LIT_EXPR) {
+          const loLit = (rp.lo! as LitPat).expr as LitExpr;
+          if (loLit.litKind == LIT_CHAR) isUnsigned = true;
+          if (loLit.suffix == "u8" || loLit.suffix == "u16" || loLit.suffix == "u32" || loLit.suffix == "usize") isUnsigned = true;
+        }
+        let loVal: i32 = 0;
+        let hiVal: i32 = 0;
+        if (rp.lo!.nd == ND_LIT_PAT && (rp.lo! as LitPat).expr.nd == ND_LIT_EXPR) {
+          loVal = i32(((rp.lo! as LitPat).expr as LitExpr).intVal);
+          if ((rp.lo! as LitPat).isNeg) loVal = -loVal;
+        }
+        if (rp.hi!.nd == ND_LIT_PAT && (rp.hi! as LitPat).expr.nd == ND_LIT_EXPR) {
+          hiVal = i32(((rp.hi! as LitPat).expr as LitExpr).intVal);
+          if ((rp.hi! as LitPat).isNeg) hiVal = -hiVal;
+        }
+        f.emitLocalGet(scrLocal);
+        f.emitI32Const(loVal);
+        f.emitOp(isUnsigned ? 0x4F : 0x4E); // i32.ge_u / i32.ge_s
+        f.emitLocalGet(scrLocal);
+        f.emitI32Const(hiVal);
+        if (rp.inclusive) {
+          f.emitOp(isUnsigned ? 0x4D : 0x4C); // i32.le_u / i32.le_s
+        } else {
+          f.emitOp(isUnsigned ? 0x49 : 0x48); // i32.lt_u / i32.lt_s
+        }
+        f.emitOp(0x71); // i32.and
         emittedCond = true;
       }
     } else if (pat.nd == ND_PATH_PAT) {
@@ -3041,11 +3325,13 @@ export class Codegen {
               if (ep.nd == ND_IDENT_PAT) {
                 const bindName = (ep as IdentPat).name;
                 if (bindName != "_") {
-                  const local2 = f.addLocal(WT_I32);
+                  const fld = vd!.fields[fi];
+                  const wt = this.tyToWasm(fld.ty);
+                  const local2 = f.addLocal(wt != WT_VOID ? wt : WT_I32);
                   f.emitLocalGet(scrLocal);
-                  f.emitI32Load(2, 4 + fi * 4);
+                  this.emitTypedLoad(f, fld.ty, 2, fld.offset);
                   f.emitLocalSet(local2);
-                  this.scope.define(bindName, local2, vd!.fields[fi].ty);
+                  this.scope.define(bindName, local2, fld.ty);
                 }
               }
             }
@@ -3121,9 +3407,28 @@ export class Codegen {
     const pat = arm.pat;
 
     if (pat.nd == ND_WILDCARD_PAT || pat.nd == ND_IDENT_PAT) {
-      // Catch-all: bind variable if ident, then emit body
       if (pat.nd == ND_IDENT_PAT) {
         const name = (pat as IdentPat).name;
+        // Check if the ident is actually a unit enum variant (e.g., None)
+        const unitEvr = this.findUnitVariantByName(name);
+        if (unitEvr != null && unitEvr!.vd.fields.length == 0) {
+          // Treat as enum variant discriminant comparison
+          f.emitLocalGet(scrLocal);
+          if (unitEvr!.ed.size > 4) {
+            f.emitI32Load(2, 0);
+          }
+          f.emitI32Const(unitEvr!.vd.tag);
+          f.emitI32Eq();
+          f.emitIf(WT_I32);
+          this.cfDepth++;
+          this.genExpr(arm.body);
+          f.emitElse();
+          this.genMatchArms(arms, idx + 1, scrLocal);
+          f.emitEnd();
+          this.cfDepth--;
+          return;
+        }
+        // Catch-all: bind variable if ident
         if (name != "_") {
           // Bind scrutinee to variable
           const local = f.addLocal(WT_I32);
@@ -3169,6 +3474,10 @@ export class Codegen {
         f.emitI32Sub();
       }
       f.emitI32Eq();
+      if (arm.guard != null) {
+        this.genExpr(arm.guard!);
+        f.emitOp(0x71); // i32.and
+      }
       f.emitIf(WT_I32);
       this.cfDepth++;
       this.genExpr(arm.body);
@@ -3265,15 +3574,28 @@ export class Codegen {
           this.scope = new Scope(prevScope);
           for (let fi = 0; fi < tsp.elems.length && fi < vd!.fields.length; fi++) {
             const ep = tsp.elems[fi];
+            const fld = vd!.fields[fi];
             if (ep.nd == ND_IDENT_PAT) {
-              const bindName = (ep as IdentPat).name;
-              if (bindName != "_") {
-                const local = f.addLocal(WT_I32);
-                f.emitLocalGet(scrLocal);
-                f.emitI32Load(2, 4 + fi * 4);
-                f.emitLocalSet(local);
-                this.scope.define(bindName, local, vd!.fields[fi].ty);
+              const ip = ep as IdentPat;
+              if (ip.name != "_") {
+                const wt = this.tyToWasm(fld.ty);
+                const local = f.addLocal(wt != WT_VOID ? wt : WT_I32);
+                if (ip.isRef) {
+                  // ref binding: bind to field address
+                  f.emitLocalGet(scrLocal);
+                  f.emitI32Const(fld.offset);
+                  f.emitI32Add();
+                  f.emitLocalSet(local);
+                  this.scope.define(ip.name, local, new RefTy(fld.ty, false));
+                } else {
+                  f.emitLocalGet(scrLocal);
+                  this.emitTypedLoad(f, fld.ty, 2, fld.offset);
+                  f.emitLocalSet(local);
+                  this.scope.define(ip.name, local, fld.ty);
+                }
               }
+            } else if (ep.nd == ND_WILDCARD_PAT) {
+              // _ — skip field
             }
           }
           this.genExpr(arm.body);
@@ -3282,6 +3604,33 @@ export class Codegen {
           this.genMatchArms(arms, idx + 1, scrLocal);
           f.emitEnd();
           this.cfDepth--;
+          return;
+        }
+      }
+      // Non-enum tuple struct: S(a, b, c) where S is a struct
+      if (tsp.path.length >= 1) {
+        const structName = tsp.path.map<string>((s: PathSegment) => s.name).join("::");
+        const sd = this.tyCtx.findStruct(structName);
+        if (sd != null) {
+          const prevScope = this.scope;
+          this.scope = new Scope(prevScope);
+          for (let fi = 0; fi < tsp.elems.length && fi < sd!.fields.length; fi++) {
+            const ep = tsp.elems[fi];
+            if (ep.nd == ND_IDENT_PAT) {
+              const ip = ep as IdentPat;
+              if (ip.name != "_") {
+                const fld = sd!.fields[fi];
+                const wt = this.tyToWasm(fld.ty);
+                const local = f.addLocal(wt != WT_VOID ? wt : WT_I32);
+                f.emitLocalGet(scrLocal);
+                this.emitTypedLoad(f, fld.ty, 2, fld.offset);
+                f.emitLocalSet(local);
+                this.scope.define(ip.name, local, fld.ty);
+              }
+            }
+          }
+          this.genExpr(arm.body);
+          this.scope = prevScope;
           return;
         }
       }
@@ -3314,6 +3663,7 @@ export class Codegen {
               for (let vi = 0; vi < ed!.variants.length; vi++) {
                 if (ed!.variants[vi].name == pp.segments[1].name) {
                   f.emitLocalGet(scrLocal);
+                  if (ed!.size > 4) f.emitI32Load(2, 0);
                   f.emitI32Const(ed!.variants[vi].tag);
                   f.emitI32Eq();
                   if (emittedCheck) f.emitOp(0x72); // i32.or
@@ -3322,7 +3672,63 @@ export class Codegen {
                 }
               }
             }
+          } else if (pp.segments.length == 1) {
+            // Unqualified unit variant: None, Err, etc.
+            const evr = this.findUnitVariantByName(pp.segments[0].name);
+            if (evr != null) {
+              f.emitLocalGet(scrLocal);
+              if (evr!.ed.size > 4) f.emitI32Load(2, 0);
+              f.emitI32Const(evr!.vd.tag);
+              f.emitI32Eq();
+              if (emittedCheck) f.emitOp(0x72); // i32.or
+              emittedCheck = true;
+            }
           }
+        } else if (sp.nd == ND_WILDCARD_PAT) {
+          // Wildcard in OR: always matches
+          f.emitI32Const(1);
+          if (emittedCheck) f.emitOp(0x72); // i32.or
+          emittedCheck = true;
+        } else if (sp.nd == ND_IDENT_PAT) {
+          // Ident in OR without binding: treat as wildcard
+          f.emitI32Const(1);
+          if (emittedCheck) f.emitOp(0x72); // i32.or
+          emittedCheck = true;
+        } else if (sp.nd == ND_RANGE_PAT) {
+          const rp = sp as RangePat;
+          let loVal: i32 = 0;
+          let hiVal: i32 = 0;
+          if (rp.lo != null && rp.lo!.nd == ND_LIT_PAT) {
+            const ll = rp.lo! as LitPat;
+            if (ll.expr.nd == ND_LIT_EXPR) {
+              loVal = i32((ll.expr as LitExpr).intVal);
+              if (ll.isNeg) loVal = -loVal;
+            }
+          }
+          if (rp.hi != null && rp.hi!.nd == ND_LIT_PAT) {
+            const hl = rp.hi! as LitPat;
+            if (hl.expr.nd == ND_LIT_EXPR) {
+              hiVal = i32((hl.expr as LitExpr).intVal);
+              if (hl.isNeg) hiVal = -hiVal;
+            }
+          }
+          const isChar = rp.lo != null && rp.lo!.nd == ND_LIT_PAT &&
+                         (rp.lo! as LitPat).expr.nd == ND_LIT_EXPR &&
+                         ((rp.lo! as LitPat).expr as LitExpr).litKind == LIT_CHAR;
+          const isUnsigned = isChar;
+          f.emitLocalGet(scrLocal);
+          f.emitI32Const(loVal);
+          f.emitOp(isUnsigned ? 0x4F : 0x4E); // i32.ge_u / i32.ge_s
+          f.emitLocalGet(scrLocal);
+          f.emitI32Const(hiVal);
+          if (rp.inclusive) {
+            f.emitOp(isUnsigned ? 0x4D : 0x4C); // i32.le_u / i32.le_s
+          } else {
+            f.emitOp(isUnsigned ? 0x49 : 0x48); // i32.lt_u / i32.lt_s
+          }
+          f.emitOp(0x71); // i32.and (lo && hi)
+          if (emittedCheck) f.emitOp(0x72); // i32.or
+          emittedCheck = true;
         }
       }
       if (emittedCheck) {
@@ -3341,27 +3747,54 @@ export class Codegen {
       const rp = pat as RangePat;
       // Range pattern: lo..=hi → scr >= lo && scr <= hi
       if (rp.lo != null && rp.hi != null) {
-        let loVal: i32 = 0;
-        let hiVal: i32 = 0;
+        // Determine if unsigned (char or unsigned int suffix)
+        let isUnsigned = false;
         if (rp.lo!.nd == ND_LIT_PAT && (rp.lo! as LitPat).expr.nd == ND_LIT_EXPR) {
-          loVal = i32(((rp.lo! as LitPat).expr as LitExpr).intVal);
-          if ((rp.lo! as LitPat).isNeg) loVal = -loVal;
+          const loLit = (rp.lo! as LitPat).expr as LitExpr;
+          if (loLit.litKind == LIT_CHAR) isUnsigned = true;
+          if (loLit.suffix == "u8" || loLit.suffix == "u16" || loLit.suffix == "u32" || loLit.suffix == "usize") isUnsigned = true;
         }
-        if (rp.hi!.nd == ND_LIT_PAT && (rp.hi! as LitPat).expr.nd == ND_LIT_EXPR) {
-          hiVal = i32(((rp.hi! as LitPat).expr as LitExpr).intVal);
-          if ((rp.hi! as LitPat).isNeg) hiVal = -hiVal;
+        {
+          // Integer or char range
+          let loVal: i32 = 0;
+          let hiVal: i32 = 0;
+          if (rp.lo!.nd == ND_LIT_PAT && (rp.lo! as LitPat).expr.nd == ND_LIT_EXPR) {
+            loVal = i32(((rp.lo! as LitPat).expr as LitExpr).intVal);
+            if ((rp.lo! as LitPat).isNeg) loVal = -loVal;
+          }
+          if (rp.hi!.nd == ND_LIT_PAT && (rp.hi! as LitPat).expr.nd == ND_LIT_EXPR) {
+            hiVal = i32(((rp.hi! as LitPat).expr as LitExpr).intVal);
+            if ((rp.hi! as LitPat).isNeg) hiVal = -hiVal;
+          }
+          f.emitLocalGet(scrLocal);
+          f.emitI32Const(loVal);
+          if (isUnsigned) {
+            f.emitOp(0x4F); // i32.ge_u
+          } else {
+            f.emitOp(0x4E); // i32.ge_s
+          }
+          f.emitLocalGet(scrLocal);
+          f.emitI32Const(hiVal);
+          if (rp.inclusive) {
+            if (isUnsigned) {
+              f.emitOp(0x4D); // i32.le_u
+            } else {
+              f.emitOp(0x4C); // i32.le_s
+            }
+          } else {
+            if (isUnsigned) {
+              f.emitOp(0x49); // i32.lt_u
+            } else {
+              f.emitOp(0x48); // i32.lt_s
+            }
+          }
+          f.emitOp(0x71); // i32.and
         }
-        f.emitLocalGet(scrLocal);
-        f.emitI32Const(loVal);
-        f.emitOp(0x4E); // i32.ge_s
-        f.emitLocalGet(scrLocal);
-        f.emitI32Const(hiVal);
-        if (rp.inclusive) {
-          f.emitOp(0x4C); // i32.le_s
-        } else {
-          f.emitOp(0x48); // i32.lt_s
+        // Add guard support
+        if (arm.guard != null) {
+          this.genExpr(arm.guard!);
+          f.emitOp(0x71); // i32.and (range_check && guard)
         }
-        f.emitOp(0x71); // i32.and
         f.emitIf(WT_I32);
         this.cfDepth++;
         this.genExpr(arm.body);
@@ -3384,6 +3817,73 @@ export class Codegen {
       }
       const sd = this.tyCtx.findStruct(structName);
       if (sd != null) {
+        // Check if any field has a literal pattern requiring comparison
+        let hasLitFields = false;
+        for (let fi = 0; fi < sp.fields.length; fi++) {
+          if (sp.fields[fi].pat.nd == ND_LIT_PAT) { hasLitFields = true; break; }
+        }
+
+        if (hasLitFields) {
+          // Build combined condition: field0 == lit0 && field1 == lit1 ...
+          let condCount: i32 = 0;
+          for (let fi = 0; fi < sp.fields.length; fi++) {
+            const fp = sp.fields[fi];
+            if (fp.pat.nd != ND_LIT_PAT) continue;
+            for (let di = 0; di < sd!.fields.length; di++) {
+              if (sd!.fields[di].name == fp.name) {
+                f.emitLocalGet(scrLocal);
+                f.emitI32Load(2, sd!.fields[di].offset);
+                const lp = fp.pat as LitPat;
+                if (lp.expr.nd == ND_LIT_EXPR) {
+                  f.emitI32Const(i32((lp.expr as LitExpr).intVal));
+                } else {
+                  this.genExpr(lp.expr);
+                }
+                f.emitI32Eq();
+                if (condCount > 0) f.emitI32And();
+                condCount++;
+                break;
+              }
+            }
+          }
+          f.emitIf(WT_I32);
+          this.cfDepth++;
+          const prevScope = this.scope;
+          this.scope = new Scope(prevScope);
+          // Bind non-literal fields
+          for (let fi = 0; fi < sp.fields.length; fi++) {
+            const fp = sp.fields[fi];
+            if (fp.pat.nd == ND_IDENT_PAT) {
+              for (let di = 0; di < sd!.fields.length; di++) {
+                if (sd!.fields[di].name == fp.name) {
+                  const ip = fp.pat as IdentPat;
+                  const local = f.addLocal(WT_I32);
+                  if (ip.isRef) {
+                    f.emitLocalGet(scrLocal);
+                    f.emitI32Const(sd!.fields[di].offset);
+                    f.emitI32Add();
+                    f.emitLocalSet(local);
+                  } else {
+                    f.emitLocalGet(scrLocal);
+                    f.emitI32Load(2, sd!.fields[di].offset);
+                    f.emitLocalSet(local);
+                  }
+                  this.scope.define(ip.name, local, sd!.fields[di].ty);
+                  break;
+                }
+              }
+            }
+          }
+          this.genExpr(arm.body);
+          this.scope = prevScope;
+          f.emitElse();
+          this.genMatchArms(arms, idx + 1, scrLocal);
+          f.emitEnd();
+          this.cfDepth--;
+          return;
+        }
+
+        // No literal fields — unconditional struct destructuring (Foo{x, y} or Foo{..})
         const prevScope = this.scope;
         this.scope = new Scope(prevScope);
         for (let fi = 0; fi < sp.fields.length; fi++) {
@@ -3417,23 +3917,168 @@ export class Codegen {
         this.scope = prevScope;
         return;
       }
+      // Check if it's a struct-like enum variant pattern: Shape::Circle { radius: r }
+      if (sp.path.length >= 2) {
+        const enumName2 = sp.path[0].name;
+        const variantName2 = sp.path[sp.path.length - 1].name;
+        const ed2 = this.tyCtx.findEnum(enumName2);
+        if (ed2 != null) {
+          let vd2: VariantDef | null = null;
+          for (let vi = 0; vi < ed2!.variants.length; vi++) {
+            if (ed2!.variants[vi].name == variantName2) {
+              vd2 = ed2!.variants[vi];
+              break;
+            }
+          }
+          if (vd2 != null) {
+            // Check tag matches
+            f.emitLocalGet(scrLocal);
+            f.emitI32Load(2, 0); // tag
+            f.emitI32Const(vd2!.tag);
+            f.emitI32Eq();
+            f.emitIf(WT_I32);
+            this.cfDepth++;
+            const prevScope2 = this.scope;
+            this.scope = new Scope(prevScope2);
+            // Bind named fields
+            for (let fi = 0; fi < sp.fields.length; fi++) {
+              const fp = sp.fields[fi];
+              const bindName = fp.pat.nd == ND_IDENT_PAT ? (fp.pat as IdentPat).name : fp.name;
+              // Find field def by name
+              let fd: FieldDef | null = null;
+              for (let j = 0; j < vd2!.fields.length; j++) {
+                if (vd2!.fields[j].name == fp.name) {
+                  fd = vd2!.fields[j];
+                  break;
+                }
+              }
+              if (fd == null && fi < vd2!.fields.length) fd = vd2!.fields[fi];
+              const fTy = fd != null ? fd!.ty : I32_TY;
+              const fOff = fd != null ? fd!.offset : 4 + fi * 4;
+              const wt = this.tyToWasm(fTy);
+              const local = f.addLocal(wt != WT_VOID ? wt : WT_I32);
+              f.emitLocalGet(scrLocal);
+              this.emitTypedLoad(f, fTy, 2, fOff);
+              f.emitLocalSet(local);
+              this.scope.define(bindName, local, fTy);
+            }
+            this.genExpr(arm.body);
+            this.scope = prevScope2;
+            f.emitElse();
+            this.genMatchArms(arms, idx + 1, scrLocal);
+            f.emitEnd();
+            this.cfDepth--;
+            return;
+          }
+        }
+      }
     }
 
     if (pat.nd == ND_TUPLE_PAT) {
-      // Tuple destructuring: (a, b) => ...
-      // Scrutinee is a tuple pointer — bind elements to locals
       const tp = pat as TuplePat;
+      // Single-element parenthesized pattern (pat) — treat as inner pattern
+      if (tp.elems.length == 1) {
+        const innerArm = new MatchArm(tp.elems[0], arm.body, arm.span);
+        innerArm.guard = arm.guard;
+        const singleArms = new Array<MatchArm>();
+        singleArms.push(innerArm);
+        for (let ai = idx + 1; ai < arms.length; ai++) singleArms.push(arms[ai]);
+        this.genMatchArms(singleArms, 0, scrLocal);
+        return;
+      }
+      // Check if any element is a literal/range or needs conditional matching
+      let hasCondition = false;
+      for (let ti = 0; ti < tp.elems.length; ti++) {
+        const ek = tp.elems[ti].nd;
+        if (ek == ND_LIT_PAT || ek == ND_RANGE_PAT) hasCondition = true;
+      }
+      if (hasCondition) {
+        // Conditional tuple match: check each literal/range element
+        let condCount: i32 = 0;
+        for (let ti = 0; ti < tp.elems.length; ti++) {
+          const ep = tp.elems[ti];
+          if (ep.nd == ND_LIT_PAT) {
+            const lp = ep as LitPat;
+            if (lp.expr.nd == ND_LIT_EXPR) {
+              f.emitLocalGet(scrLocal);
+              f.emitI32Load(2, ti * 4);
+              let val = i32((lp.expr as LitExpr).intVal);
+              if (lp.isNeg) val = -val;
+              f.emitI32Const(val);
+              f.emitI32Eq();
+              if (condCount > 0) f.emitOp(0x71); // i32.and
+              condCount++;
+            }
+          } else if (ep.nd == ND_RANGE_PAT) {
+            const rp2 = ep as RangePat;
+            if (rp2.lo != null && rp2.hi != null) {
+              let loVal: i32 = 0;
+              let hiVal: i32 = 0;
+              if (rp2.lo!.nd == ND_LIT_PAT && (rp2.lo! as LitPat).expr.nd == ND_LIT_EXPR) {
+                loVal = i32(((rp2.lo! as LitPat).expr as LitExpr).intVal);
+                if ((rp2.lo! as LitPat).isNeg) loVal = -loVal;
+              }
+              if (rp2.hi!.nd == ND_LIT_PAT && (rp2.hi! as LitPat).expr.nd == ND_LIT_EXPR) {
+                hiVal = i32(((rp2.hi! as LitPat).expr as LitExpr).intVal);
+                if ((rp2.hi! as LitPat).isNeg) hiVal = -hiVal;
+              }
+              f.emitLocalGet(scrLocal);
+              f.emitI32Load(2, ti * 4);
+              f.emitI32Const(loVal);
+              f.emitOp(0x4E); // i32.ge_s
+              f.emitLocalGet(scrLocal);
+              f.emitI32Load(2, ti * 4);
+              f.emitI32Const(hiVal);
+              f.emitOp(rp2.inclusive ? 0x4C : 0x48); // i32.le_s / i32.lt_s
+              f.emitOp(0x71); // i32.and (lo && hi)
+              if (condCount > 0) f.emitOp(0x71); // i32.and (with prev conds)
+              condCount++;
+            }
+          }
+        }
+        if (condCount == 0) f.emitI32Const(1); // all wildcards — always true
+        f.emitIf(WT_I32);
+        this.cfDepth++;
+        const prevScope = this.scope;
+        this.scope = new Scope(prevScope);
+        // Bind ident elements
+        for (let ti = 0; ti < tp.elems.length; ti++) {
+          const ep = tp.elems[ti];
+          if (ep.nd == ND_IDENT_PAT) {
+            const bindName = (ep as IdentPat).name;
+            if (bindName != "_") {
+              const local = f.addLocal(WT_I32);
+              f.emitLocalGet(scrLocal);
+              f.emitI32Load(2, ti * 4);
+              f.emitLocalSet(local);
+              this.scope.define(bindName, local, I32_TY);
+            }
+          }
+        }
+        this.genExpr(arm.body);
+        this.scope = prevScope;
+        f.emitElse();
+        this.genMatchArms(arms, idx + 1, scrLocal);
+        f.emitEnd();
+        this.cfDepth--;
+        return;
+      }
+      // Unconditional tuple destructuring: (a, b) => ...
       const prevScope = this.scope;
       this.scope = new Scope(prevScope);
       for (let ti = 0; ti < tp.elems.length; ti++) {
         const ep = tp.elems[ti];
         if (ep.nd == ND_IDENT_PAT) {
           const bindName = (ep as IdentPat).name;
-          const local = f.addLocal(WT_I32);
-          f.emitLocalGet(scrLocal);
-          f.emitI32Load(2, ti * 4);
-          f.emitLocalSet(local);
-          this.scope.define(bindName, local, I32_TY);
+          if (bindName != "_") {
+            const local = f.addLocal(WT_I32);
+            f.emitLocalGet(scrLocal);
+            f.emitI32Load(2, ti * 4);
+            f.emitLocalSet(local);
+            this.scope.define(bindName, local, I32_TY);
+          }
+        } else if (ep.nd == ND_WILDCARD_PAT) {
+          // skip
         }
       }
       this.genExpr(arm.body);
@@ -3505,6 +4150,8 @@ export class Codegen {
     this.loopDepth++;
     this.breakDepths.push(breakDepth);
     this.continueDepths.push(continueDepth);
+    this.breakLabels.push(loop_.label);
+    this.continueLabels.push(loop_.label);
 
     this.genBlock(loop_.body, false);
 
@@ -3518,6 +4165,8 @@ export class Codegen {
 
     this.breakDepths.pop();
     this.continueDepths.pop();
+    this.breakLabels.pop();
+    this.continueLabels.pop();
     this.loopDepth--;
   }
 
@@ -3534,6 +4183,8 @@ export class Codegen {
     this.loopDepth++;
     this.breakDepths.push(breakDepth);
     this.continueDepths.push(continueDepth);
+    this.breakLabels.push(while_.label);
+    this.continueLabels.push(while_.label);
 
     this.genExpr(while_.cond);
     f.emitI32Eqz();
@@ -3549,6 +4200,8 @@ export class Codegen {
 
     this.breakDepths.pop();
     this.continueDepths.pop();
+    this.breakLabels.pop();
+    this.continueLabels.pop();
     this.loopDepth--;
     // While produces unit
     f.emitI32Const(0);
@@ -3567,6 +4220,8 @@ export class Codegen {
     this.loopDepth++;
     this.breakDepths.push(breakDepth);
     this.continueDepths.push(continueDepth);
+    this.breakLabels.push(wl.label);
+    this.continueLabels.push(wl.label);
 
     // Evaluate scrutinee each iteration
     this.genExpr(wl.scrutinee);
@@ -3645,11 +4300,14 @@ export class Codegen {
           if (ep.nd == ND_IDENT_PAT) {
             const bindName = (ep as IdentPat).name;
             if (bindName != "_") {
-              const local = f.addLocal(WT_I32);
+              const fld = (vd != null && fi < vd!.fields.length) ? vd!.fields[fi] : null;
+              const fieldTy = fld != null ? fld!.ty : I32_TY;
+              const fOff = fld != null ? fld!.offset : 4 + fi * 4;
+              const wt = this.tyToWasm(fieldTy);
+              const local = f.addLocal(wt != WT_VOID ? wt : WT_I32);
               f.emitLocalGet(scrLocal);
-              f.emitI32Load(2, 4 + fi * 4);
+              this.emitTypedLoad(f, fieldTy, 2, fOff);
               f.emitLocalSet(local);
-              const fieldTy = (vd != null && fi < vd!.fields.length) ? vd!.fields[fi].ty : I32_TY;
               this.scope.define(bindName, local, fieldTy);
             }
           }
@@ -3709,6 +4367,8 @@ export class Codegen {
 
     this.breakDepths.pop();
     this.continueDepths.pop();
+    this.breakLabels.pop();
+    this.continueLabels.pop();
     this.loopDepth--;
     f.emitI32Const(0);
   }
@@ -3740,8 +4400,9 @@ export class Codegen {
       let iterByRef = false;
       if (collTy.kind == TY_REF) {
         const inner = (collTy as RefTy).inner;
-        // &Vec → iterate by reference; &[T] (slice) → iterate by value
-        if (inner.kind == TY_VEC) iterByRef = true;
+        if (inner.kind == TY_VEC) {
+          iterByRef = true;
+        }
         collTy = inner;
       }
       if (collTy.kind == TY_VEC || collTy.kind == TY_ARRAY || collTy.kind == TY_SLICE) {
@@ -3791,6 +4452,8 @@ export class Codegen {
     this.loopDepth++;
     this.breakDepths.push(breakDepth);
     this.continueDepths.push(continueDepth);
+    this.breakLabels.push(_for.label);
+    this.continueLabels.push(_for.label);
 
     // Check: iter < hi (or iter <= hi for inclusive)
     f.emitLocalGet(iterLocal);
@@ -3826,6 +4489,8 @@ export class Codegen {
 
     this.breakDepths.pop();
     this.continueDepths.pop();
+    this.breakLabels.pop();
+    this.continueLabels.pop();
     this.loopDepth--;
 
     // For produces unit
@@ -3875,6 +4540,8 @@ export class Codegen {
     this.loopDepth++;
     this.breakDepths.push(breakDepth);
     this.continueDepths.push(continueDepth);
+    this.breakLabels.push(_for.label);
+    this.continueLabels.push(_for.label);
 
     // Check: idx >= len → break
     f.emitLocalGet(idxLocal);
@@ -3907,12 +4574,18 @@ export class Codegen {
     // Bind loop variable
     const prevScope = this.scope;
     this.scope = new Scope(prevScope);
-    this.scope.define(varName, elemLocal, I32_TY);
+    const elemTy: Ty = iterByRef ? new RefTy(I32_TY, false) : I32_TY;
+    this.scope.define(varName, elemLocal, elemTy);
+    // Mark value-vars so *i is a no-op when iterator yields values (e.g., for i in &array)
+    if (!iterByRef && _for.iter.nd == ND_REF_EXPR && varName != "_") {
+      this.forLoopValueVars.add(varName);
+    }
 
     // Generate body
     this.genBlock(_for.body, false);
 
     this.scope = prevScope;
+    if (varName != "_") this.forLoopValueVars.delete(varName);
 
     // Increment index
     f.emitLocalGet(idxLocal);
@@ -3928,6 +4601,8 @@ export class Codegen {
 
     this.breakDepths.pop();
     this.continueDepths.pop();
+    this.breakLabels.pop();
+    this.continueLabels.pop();
     this.loopDepth--;
 
     f.emitI32Const(0);
@@ -3953,15 +4628,35 @@ export class Codegen {
       } else {
         this.curFunc!.emitI32Const(0);
       }
-      const target = this.breakDepths[this.breakDepths.length - 1];
+      let targetIdx = this.breakDepths.length - 1;
+      if (brk.label != "") {
+        // Find the loop with matching label
+        for (let i = this.breakLabels.length - 1; i >= 0; i--) {
+          if (this.breakLabels[i] == brk.label) {
+            targetIdx = i;
+            break;
+          }
+        }
+      }
+      const target = this.breakDepths[targetIdx];
       this.curFunc!.emitBr(this.cfDepth - target);
     }
     this.curFunc!.emitI32Const(0);
   }
 
-  private genContinue(): void {
+  private genContinue(cont: ContinueExpr): void {
     if (this.continueDepths.length > 0) {
-      const target = this.continueDepths[this.continueDepths.length - 1];
+      let targetIdx = this.continueDepths.length - 1;
+      if (cont.label != "") {
+        // Find the loop with matching label
+        for (let i = this.continueLabels.length - 1; i >= 0; i--) {
+          if (this.continueLabels[i] == cont.label) {
+            targetIdx = i;
+            break;
+          }
+        }
+      }
+      const target = this.continueDepths[targetIdx];
       this.curFunc!.emitBr(this.cfDepth - target);
     }
     this.curFunc!.emitI32Const(0);
@@ -4259,11 +4954,46 @@ export class Codegen {
     f.emitI32Const(vd.tag);
     f.emitI32Store(2, 0);
 
-    // Store fields at offset 4, 8, 12, ...
+    // Store fields at their computed offsets
     for (let i = 0; i < args.length && i < vd.fields.length; i++) {
       f.emitLocalGet(ptr);
       this.genExpr(args[i]);
-      f.emitI32Store(2, 4 + i * 4);
+      this.emitTypedStore(f, vd.fields[i].ty, 2, vd.fields[i].offset);
+    }
+
+    f.emitLocalGet(ptr);
+  }
+
+  // Generate struct-like enum variant: Shape::Circle { radius: 5 }
+  private genStructEnumVariant(ed: EnumDef, vd: VariantDef, fields: Array<StructFieldInit>): void {
+    const f = this.curFunc!;
+    const allocIdx = this.mod.findFunc("__alloc");
+
+    f.emitI32Const(ed.size);
+    f.emitCall(allocIdx);
+    const ptr = f.addLocal(WT_I32);
+    f.emitLocalSet(ptr);
+
+    // Store tag at offset 0
+    f.emitLocalGet(ptr);
+    f.emitI32Const(vd.tag);
+    f.emitI32Store(2, 0);
+
+    // Store named fields by matching name to variant field definition
+    for (let i = 0; i < fields.length; i++) {
+      let fd: FieldDef | null = null;
+      for (let j = 0; j < vd.fields.length; j++) {
+        if (vd.fields[j].name == fields[i].name) {
+          fd = vd.fields[j];
+          break;
+        }
+      }
+      if (fd == null && i < vd.fields.length) fd = vd.fields[i]; // fallback: positional
+      const off = fd != null ? fd!.offset : 4 + i * 4;
+      const fTy = fd != null ? fd!.ty : I32_TY;
+      f.emitLocalGet(ptr);
+      this.genExpr(fields[i].value);
+      this.emitTypedStore(f, fTy, 2, off);
     }
 
     f.emitLocalGet(ptr);
@@ -5626,12 +6356,59 @@ export class Codegen {
     this.genStringPushBytes();
   }
 
+  // ── Constant evaluation ─────────────────────────────────────────────────
+
+  private evalConstI32(expr: ExprNode): i32 {
+    if (expr.nd == ND_LIT_EXPR) {
+      return i32((expr as LitExpr).intVal);
+    }
+    if (expr.nd == ND_CAST_EXPR) {
+      return this.evalConstI32((expr as CastExpr).expr);
+    }
+    if (expr.nd == ND_UNARY_EXPR) {
+      const un = expr as UnaryExpr;
+      if (un.op == UOP_NEG) return -this.evalConstI32(un.operand);
+    }
+    if (expr.nd == ND_PAREN_EXPR) {
+      return this.evalConstI32((expr as ParenExpr).inner);
+    }
+    // Path expression: X::A — look up enum variant tag
+    if (expr.nd == ND_PATH_EXPR) {
+      const pe = expr as PathExpr;
+      if (pe.segments.length == 2) {
+        const enumName = pe.segments[0].name;
+        const varName = pe.segments[1].name;
+        const ed = this.tyCtx.findEnum(enumName);
+        if (ed != null) {
+          for (let i = 0; i < ed!.variants.length; i++) {
+            if (ed!.variants[i].name == varName) return ed!.variants[i].tag;
+          }
+        }
+      }
+    }
+    if (expr.nd == ND_IDENT_EXPR) {
+      const name = (expr as IdentExpr).name;
+      if (this.constants.has(name)) return this.constants.get(name);
+    }
+    return 0;
+  }
+
   // ── Cast ────────────────────────────────────────────────────────────────
 
   private genCast(cast: CastExpr): void {
+    const srcTy = this.inferExprType(cast.expr);
+    // Enum-to-integer cast: extract discriminant tag
+    if (srcTy.kind == TY_ENUM) {
+      const ed = this.tyCtx.findEnum((srcTy as EnumTy).name);
+      this.genExpr(cast.expr);
+      if (ed != null && ed!.size > 4) {
+        this.curFunc!.emitI32Load(2, 0); // load tag from memory
+      }
+      // else: for unit-only enums (size<=4), value IS the tag already
+      return;
+    }
     this.genExpr(cast.expr);
     const targetTy = this.resolveTypeSyntax(cast.ty);
-    const srcTy = this.inferExprType(cast.expr);
     const f = this.curFunc!;
     const srcW = this.tyToWasm(srcTy);
     const dstW = this.tyToWasm(targetTy);
@@ -5761,6 +6538,20 @@ export class Codegen {
     }
     const sd = this.tyCtx.findStruct(structName);
     if (sd == null) {
+      // Check if it's a struct-like enum variant: Shape::Circle { radius: 5 }
+      if (se.path.length >= 2) {
+        const enumName = se.path[0].name;
+        const variantName = se.path[se.path.length - 1].name;
+        const ed = this.tyCtx.findEnum(enumName);
+        if (ed != null) {
+          for (let vi = 0; vi < ed!.variants.length; vi++) {
+            if (ed!.variants[vi].name == variantName) {
+              this.genStructEnumVariant(ed!, ed!.variants[vi], se.fields);
+              return;
+            }
+          }
+        }
+      }
       this.errors.push("unknown struct: " + structName);
       f.emitI32Const(0);
       return;
@@ -5776,7 +6567,26 @@ export class Codegen {
     const ptrLocal = f.addLocal(WT_I32);
     f.emitLocalSet(ptrLocal);
 
-    // Store each field
+    // If there is a ..base expression, copy all fields from base first
+    if (se.rest != null) {
+      this.genExpr(se.rest!);
+      const baseLocal = f.addLocal(WT_I32);
+      f.emitLocalSet(baseLocal);
+      for (let j = 0; j < sd!.fields.length; j++) {
+        f.emitLocalGet(ptrLocal);
+        f.emitLocalGet(baseLocal);
+        this.emitTypedLoad(f, sd!.fields[j].ty, 2, sd!.fields[j].offset);
+        this.emitTypedStore(f, sd!.fields[j].ty, 2, sd!.fields[j].offset);
+      }
+    }
+
+    // Store each explicitly specified field
+    // Build set of explicit field names
+    const explicitFields = new Set<string>();
+    for (let i = 0; i < se.fields.length; i++) {
+      explicitFields.add(se.fields[i].name);
+    }
+
     for (let i = 0; i < se.fields.length; i++) {
       const fi = se.fields[i];
       // Find the field definition
@@ -6309,9 +7119,53 @@ export class Codegen {
       // assert_eq!(a, b) — split tokens on ", " and compare
       const parts = this.splitMacroArgs(mc.tokens);
       if (parts.args.length >= 2) {
-        this.compileArgExpr(parts.args[0]);
-        this.compileArgExpr(parts.args[1]);
-        f.emitOp(0x47); // i32.ne
+        const aTy = this.inferArgType(parts.args[0]);
+        const isStr = this.isStrArg(parts.args[0]);
+        const isString = this.isStringArg(parts.args[0]);
+        const isStrB = this.isStrArg(parts.args[1]);
+        const isStringB = this.isStringArg(parts.args[1]);
+        if (isStr || isString || isStrB || isStringB) {
+          // String/&str comparison via __str_eq(aPtr, aLen, bPtr, bLen)
+          // Both &str and String compile to a single i32 (fat-pointer / header address)
+          // &str fat pointer: [data_ptr @ 0, len @ 4]
+          // String header:    [data_ptr @ 0, len @ 4, cap @ 8]
+          // So both use the same layout for (ptr, len)
+          this.compileArgExpr(parts.args[0]);
+          const fp0 = f.addLocal(WT_I32);
+          f.emitLocalSet(fp0);
+          this.compileArgExpr(parts.args[1]);
+          const fp1 = f.addLocal(WT_I32);
+          f.emitLocalSet(fp1);
+          f.emitLocalGet(fp0);
+          f.emitI32Load(2, 0); // aPtr
+          f.emitLocalGet(fp0);
+          f.emitI32Load(2, 4); // aLen
+          f.emitLocalGet(fp1);
+          f.emitI32Load(2, 0); // bPtr
+          f.emitLocalGet(fp1);
+          f.emitI32Load(2, 4); // bLen
+          f.emitCall(this.mod.findFunc("__str_eq"));
+          f.emitI32Eqz(); // not equal → branch to fail
+        } else if (this.isI64Ty(aTy)) {
+          this.compileArgExpr(parts.args[0]);
+          this.compileArgExpr(parts.args[1]);
+          f.emitOp(0x51); // i64.eq
+          f.emitI32Eqz(); // not equal → branch to fail
+        } else if (this.isF64Ty(aTy)) {
+          this.compileArgExpr(parts.args[0]);
+          this.compileArgExpr(parts.args[1]);
+          f.emitOp(0x61); // f64.eq
+          f.emitI32Eqz();
+        } else if (this.isF32Ty(aTy)) {
+          this.compileArgExpr(parts.args[0]);
+          this.compileArgExpr(parts.args[1]);
+          f.emitOp(0x5B); // f32.eq
+          f.emitI32Eqz();
+        } else {
+          this.compileArgExpr(parts.args[0]);
+          this.compileArgExpr(parts.args[1]);
+          f.emitOp(0x47); // i32.ne
+        }
         f.emitIf(WT_VOID);
         const msg = "assertion failed: " + parts.args[0] + " == " + parts.args[1];
         const sl = this.internString('"' + msg + '\\n"');
@@ -6440,6 +7294,9 @@ export class Codegen {
       // Check for unqualified enum variant (e.g., None)
       const evrI = this.findUnitVariantByName(identName);
       if (evrI != null) return new EnumTy(evrI!.ed.id, evrI!.ed.name);
+      // Check for unit struct (e.g., Dog)
+      const usd = this.tyCtx.findStruct(identName);
+      if (usd != null) return new StructTy(usd!.id, identName);
     }
     if (expr.nd == ND_CALL_EXPR) {
       const call = expr as CallExpr;

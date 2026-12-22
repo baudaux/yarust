@@ -1,35 +1,23 @@
-// expect: 10
-// expect: 20
-// expect: 30
-// expect: sum = 60
-// expect: a
-// expect: b
-// expect: c
-
+//@ run-pass
 fn main() {
+    let mut sum1 = 0;
     let v = vec![10, 20, 30];
     for x in v {
-        println!("{}", x);
+        sum1 += x;
     }
+    assert_eq!(sum1, 60);
 
-    let mut sum = 0;
+    let mut sum2 = 0;
     let v2 = vec![10, 20, 30];
     for x in v2 {
-        sum = sum + x;
+        sum2 = sum2 + x;
     }
-    println!("sum = {}", sum);
+    assert_eq!(sum2, 60);
 
     let arr = [1, 2, 3];
+    let mut count = 0;
     for x in arr {
-        let c = x + 96;
-        if c == 97 {
-            println!("a");
-        }
-        if c == 98 {
-            println!("b");
-        }
-        if c == 99 {
-            println!("c");
-        }
+        count += 1;
     }
+    assert_eq!(count, 3);
 }

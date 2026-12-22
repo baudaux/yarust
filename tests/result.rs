@@ -1,8 +1,4 @@
-// expect: ok: 100
-// expect: err: 404
-// expect: success!
-// expect: fail: 500
-
+//@ run-pass
 enum Result {
     Ok(i32),
     Err(i32),
@@ -20,23 +16,33 @@ fn main() {
     let r1 = Ok(100);
     let r2 = Err(404);
 
+    let mut v1 = 0;
     match r1 {
-        Ok(v) => println!("ok: {}", v),
-        Err(e) => println!("err: {}", e),
+        Ok(v) => v1 = v,
+        Err(e) => {}
     }
+    assert_eq!(v1, 100);
 
+    let mut e2 = 0;
     match r2 {
-        Ok(v) => println!("ok: {}", v),
-        Err(e) => println!("err: {}", e),
+        Ok(v) => {}
+        Err(e) => e2 = e,
     }
+    assert_eq!(e2, 404);
 
     let r3 = divide(10, 2);
+    let mut ok3 = false;
     if let Ok(v) = r3 {
-        println!("success!");
+        ok3 = true;
+        assert_eq!(v, 5);
     }
+    assert!(ok3);
 
     let r4 = Err(500);
+    let mut err4 = false;
     if let Err(code) = r4 {
-        println!("fail: {}", code);
+        err4 = true;
+        assert_eq!(code, 500);
     }
+    assert!(err4);
 }

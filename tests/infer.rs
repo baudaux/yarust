@@ -1,7 +1,4 @@
-// expect: x = 42
-// expect: y = 84
-// expect: hello, world
-// expect: flag is true
+//@ run-pass
 fn double(x: i32) -> i32 {
     x * 2
 }
@@ -11,10 +8,8 @@ fn main() {
     let y = double(x);
     let name = "world";
     let flag = true;
-    println!("x = {}", x);
-    println!("y = {}", y);
-    println!("hello, {}", name);
-    if flag {
-        println!("flag is true");
-    }
+    assert_eq!(x, 42);
+    assert_eq!(y, 84);
+    assert_eq!(name, "world");
+    assert!(flag);
 }

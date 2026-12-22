@@ -1,9 +1,9 @@
-// expect-compile-error: use of moved value: `s`
-// expect-compile-error: cannot borrow `x` as mutable because it is also borrowed as immutable
-// expect-compile-error: cannot borrow `y` as mutable more than once at a time
-// expect-compile-error: cannot borrow `z` as mutable, as it is not declared as mutable
-// expect-compile-error: cannot borrow `s2` as immutable: value has been moved
-
+//@ check-fail
+//@ error-pattern: use of moved value: `s`
+//@ error-pattern: cannot borrow `x` as mutable because it is also borrowed as immutable
+//@ error-pattern: cannot borrow `y` as mutable more than once at a time
+//@ error-pattern: cannot borrow `z` as mutable, as it is not declared as mutable
+//@ error-pattern: cannot borrow `s2` as immutable: value has been moved
 fn consume(s: String) {}
 fn use_i32(_r: &i32) {}
 fn use_mut(_r: &mut i32) {}

@@ -1,20 +1,14 @@
-// expect: abs(-5) = 5
-// expect: abs(3) = 3
-// expect: min(3, 7) = 3
-// expect: max(3, 7) = 7
-// expect: pow(2, 10) = 1024
-// expect: chain: 5
-
+//@ run-pass
 fn main() {
     let x = -5;
-    println!("abs(-5) = {}", x.abs());
-    println!("abs(3) = {}", 3.abs());
+    assert_eq!(x.abs(), 5);
+    assert_eq!(3.abs(), 3);
 
-    println!("min(3, 7) = {}", 3.min(7));
-    println!("max(3, 7) = {}", 3.max(7));
-    println!("pow(2, 10) = {}", 2.pow(10));
+    assert_eq!(3.min(7), 3);
+    assert_eq!(3.max(7), 7);
+    assert_eq!(2.pow(10), 1024);
 
     // Chained
     let a = -5;
-    println!("chain: {}", a.abs().min(10));
+    assert_eq!(a.abs().min(10), 5);
 }

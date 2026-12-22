@@ -1,6 +1,4 @@
-// expect: len = 3
-// expect: len = 8
-// expect: sum = 15
+//@ run-pass
 fn sum(arr: [i32; 5]) -> i32 {
     let mut total = 0;
     let mut i = 0;
@@ -13,11 +11,11 @@ fn sum(arr: [i32; 5]) -> i32 {
 
 fn main() {
     let a = [10, 20, 30];
-    println!("len = {}", a.len());
+    assert_eq!(a.len(), 3);
 
     let b = [0; 8];
-    println!("len = {}", b.len());
+    assert_eq!(b.len(), 8);
 
     let c = [1, 2, 3, 4, 5];
-    println!("sum = {}", sum(c));
+    assert_eq!(sum(c), 15);
 }

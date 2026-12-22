@@ -1,8 +1,4 @@
-// expect: Some(42) contains 42
-// expect: None contains 0
-// expect: mapped: 84
-// expect: or_else: 99
-
+//@ run-pass
 enum Option {
     None,
     Some(i32),
@@ -28,15 +24,15 @@ impl Option {
 
 fn main() {
     let a = Some(42);
-    println!("Some(42) contains {}", a.unwrap());
+    assert_eq!(a.unwrap(), 42);
 
     let b = None;
-    println!("None contains {}", b.unwrap_or(0));
+    assert_eq!(b.unwrap_or(0), 0);
 
     let c = Some(42);
     let d = c.map_double();
-    println!("mapped: {}", d.unwrap());
+    assert_eq!(d.unwrap(), 84);
 
     let e = None;
-    println!("or_else: {}", e.or_else(99));
+    assert_eq!(e.or_else(99), 99);
 }

@@ -1,11 +1,10 @@
+//@ run-pass
 // Test: NLL allows assign after borrow is no longer used
-// expect: 5
-// expect: x=10
 
 fn main() {
     let mut x = 5;
     let r = &x;
-    println!("{}", *r);
+    assert_eq!(*r, 5);
     x = 10;
-    println!("x={}", x);
+    assert_eq!(x, 10);
 }

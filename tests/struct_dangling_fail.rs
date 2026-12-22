@@ -1,5 +1,6 @@
+//@ check-fail
+//@ error-pattern: cannot return reference to local variable `x`
 // Test: returning struct containing reference to local variable
-// expect-compile-error: cannot return reference to local variable `x`
 
 struct Ref<'a> {
     r: &'a i32,

@@ -1,6 +1,5 @@
+//@ run-pass
 // Test: inline module — functions accessible via module::name path
-// expect: 15
-// expect: 8
 
 mod utils {
     pub fn triple(x: i32) -> i32 {
@@ -13,6 +12,6 @@ mod utils {
 }
 
 fn main() {
-    println!("{}", utils::triple(5));
-    println!("{}", utils::double(4));
+    assert_eq!(utils::triple(5), 15);
+    assert_eq!(utils::double(4), 8);
 }

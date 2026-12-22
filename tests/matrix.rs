@@ -1,7 +1,4 @@
-// expect: m[0][0] = 1
-// expect: m[1][1] = 5
-// expect: m[2][2] = 9
-// expect: trace = 15
+//@ run-pass
 struct Matrix {
     data: [i32; 9],
     rows: i32,
@@ -44,8 +41,8 @@ fn main() {
     m.set(2, 1, 8);
     m.set(2, 2, 9);
 
-    println!("m[0][0] = {}", m.get(0, 0));
-    println!("m[1][1] = {}", m.get(1, 1));
-    println!("m[2][2] = {}", m.get(2, 2));
-    println!("trace = {}", m.trace());
+    assert_eq!(m.get(0, 0), 1);
+    assert_eq!(m.get(1, 1), 5);
+    assert_eq!(m.get(2, 2), 9);
+    assert_eq!(m.trace(), 15);
 }

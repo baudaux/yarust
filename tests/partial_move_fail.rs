@@ -1,5 +1,5 @@
-// expect-compile-error: use of moved value: `p.a`
-
+//@ check-fail
+//@ error-pattern: use of moved value: `p.a`
 struct Pair {
     a: String,
     b: String,

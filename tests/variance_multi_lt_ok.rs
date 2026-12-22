@@ -1,5 +1,5 @@
+//@ run-pass
 // Test: multi-lifetime struct — both fields match, should compile
-// expect: done
 
 struct Pair<'a, 'b> {
     first: &'a i32,
@@ -14,5 +14,4 @@ fn main() {
     let a = 10;
     let b = 20;
     ok(&a, &b);
-    println!("done");
 }

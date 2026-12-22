@@ -1,4 +1,4 @@
-// expect: primes below 100: 25
+//@ run-pass
 fn main() {
     let mut is_prime = [1; 100];
     is_prime[0] = 0;
@@ -20,5 +20,5 @@ fn main() {
             count += 1;
         }
     }
-    println!("primes below 100: {}", count);
+    assert_eq!(count, 25);
 }

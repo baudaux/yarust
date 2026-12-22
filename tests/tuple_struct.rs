@@ -1,8 +1,8 @@
-// expect: 42
+//@ run-pass
 struct Counter(i32);
 
 fn main() {
     let c = Counter(42);
     let Counter(n) = c;
-    println!("{}", n);
+    assert_eq!(n, 42);
 }

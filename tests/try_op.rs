@@ -1,8 +1,4 @@
-// expect: divide ok: 5
-// expect: divide err: 0
-// expect: nested ok: 10
-// expect: nested err: 0
-
+//@ run-pass
 enum Result {
     Ok(i32),
     Err(i32),
@@ -28,27 +24,27 @@ fn nested_try(a: i32, b: i32, c: i32) -> Result {
 }
 
 fn main() {
-    let r1 = try_divide(10, 2);
-    if let Ok(v) = r1 {
-        println!("divide ok: {}", v);
+    let mut v1 = 0;
+    if let Ok(v) = try_divide(10, 2) {
+        v1 = v;
     }
+    assert_eq!(v1, 5);
 
-    let r2 = try_divide(10, 0);
-    if let Err(e) = r2 {
-        println!("divide err: {}", e);
-    } else {
-        println!("divide err: unexpected ok");
+    let mut is_err = false;
+    if let Err(e) = try_divide(10, 0) {
+        is_err = true;
     }
+    assert!(is_err);
 
-    let r3 = nested_try(100, 2, 5);
-    if let Ok(v) = r3 {
-        println!("nested ok: {}", v);
+    let mut v3 = 0;
+    if let Ok(v) = nested_try(100, 2, 5) {
+        v3 = v;
     }
+    assert_eq!(v3, 10);
 
-    let r4 = nested_try(100, 0, 5);
-    if let Err(e) = r4 {
-        println!("nested err: {}", e);
-    } else {
-        println!("nested err: unexpected ok");
+    let mut is_err4 = false;
+    if let Err(e) = nested_try(100, 0, 5) {
+        is_err4 = true;
     }
+    assert!(is_err4);
 }

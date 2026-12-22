@@ -1,5 +1,6 @@
+//@ check-fail
+//@ error-pattern: use of moved value: `d`
 // Test: using value after if where both branches move should fail
-// expect-compile-error: use of moved value: `d`
 
 struct Data { val: i32 }
 

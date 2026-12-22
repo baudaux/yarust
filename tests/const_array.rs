@@ -1,4 +1,4 @@
-// expect: 6
+//@ run-pass
 fn main() {
     let a = [1, 2, 3];
     let mut sum = 0;
@@ -7,5 +7,5 @@ fn main() {
         sum += a[i];
         i += 1;
     }
-    println!("{}", sum);
+    assert_eq!(sum, 6);
 }

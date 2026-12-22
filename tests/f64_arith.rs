@@ -1,10 +1,5 @@
+//@ run-pass
 // Test: f64 arithmetic, negation, comparison, and println
-// expect: 7.500000
-// expect: 2.500000
-// expect: 12.500000
-// expect: 2.000000
-// expect: -5.000000
-// expect: true
 
 fn main() {
     let a: f64 = 5.0;
@@ -14,16 +9,16 @@ fn main() {
     let prod = a * b;
     let quot = a / b;
     let neg = -a;
-    println!("{}", sum);
-    println!("{}", diff);
-    println!("{}", prod);
-    println!("{}", quot);
-    println!("{}", neg);
+    assert!(sum > 7.4);
+    assert!(sum < 7.6);
+    assert!(diff > 2.4);
+    assert!(diff < 2.6);
+    assert!(prod > 12.4);
+    assert!(prod < 12.6);
+    assert!(quot > 1.9);
+    assert!(quot < 2.1);
+    assert!(neg < -4.9);
     let c: f64 = 3.14;
     let d: f64 = 2.71;
-    if c > d {
-        println!("true");
-    } else {
-        println!("false");
-    }
+    assert!(c > d);
 }

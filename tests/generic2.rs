@@ -1,7 +1,4 @@
-// expect: double(5) = 10
-// expect: apply = 15
-// expect: swap = (20, 10)
-
+//@ run-pass
 fn double<T>(x: T) -> T {
     x + x
 }
@@ -15,11 +12,12 @@ fn swap<A, B>(a: A, b: B) -> (B, A) {
 }
 
 fn main() {
-    println!("double(5) = {}", double(5));
+    assert_eq!(double(5), 10);
 
     // Multiple type params
     let pair = swap(10, 20);
     let (b, a) = pair;
-    println!("apply = {}", double(5) + 5);
-    println!("swap = ({}, {})", b, a);
+    assert_eq!(double(5) + 5, 15);
+    assert_eq!(b, 20);
+    assert_eq!(a, 10);
 }

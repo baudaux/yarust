@@ -1,5 +1,6 @@
+//@ check-fail
+//@ error-pattern: cannot borrow `v` as mutable because it is also borrowed as immutable
 // Test: vec push while iterating — cannot borrow as mutable while borrowed as immutable
-// expect-compile-error: cannot borrow `v` as mutable because it is also borrowed as immutable
 
 fn main() {
     let mut v = Vec::new();

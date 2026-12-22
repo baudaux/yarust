@@ -1,9 +1,4 @@
-// expect: len = 3
-// expect: removed: 85
-// expect: len after remove = 2
-// expect: has bob: false
-// expect: alice still: 90
-
+//@ run-pass
 use std::collections::HashMap;
 
 fn main() {
@@ -11,17 +6,11 @@ fn main() {
     m.insert(1, 90);
     m.insert(2, 85);
     m.insert(3, 92);
-    println!("len = {}", m.len());
+    assert_eq!(m.len(), 3);
 
     let removed = m.remove(2);
-    println!("removed: {}", removed);
-    println!("len after remove = {}", m.len());
-
-    if m.contains_key(2) {
-        println!("has bob: true");
-    } else {
-        println!("has bob: false");
-    }
-
-    println!("alice still: {}", m.get(1));
+    assert_eq!(removed, 85);
+    assert_eq!(m.len(), 2);
+    assert!(!m.contains_key(2));
+    assert_eq!(m.get(1), 90);
 }

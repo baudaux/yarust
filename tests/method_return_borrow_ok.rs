@@ -1,10 +1,10 @@
+//@ run-pass
 // Test: NLL — shared borrow dead before mutable push (OK)
-// expect: 1
 
 fn main() {
     let mut v = Vec::new();
     v.push(1);
     let r = &v;
-    println!("{}", r.len());
+    assert_eq!(r.len(), 1);
     v.push(2);
 }

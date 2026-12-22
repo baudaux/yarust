@@ -1,5 +1,6 @@
+//@ check-fail
+//@ error-pattern: lifetime mismatch: assigning value with lifetime `'b` to binding with lifetime `'a`
 // Test: call result assigned to explicitly typed binding with incompatible lifetime
-// expect-compile-error: lifetime mismatch: assigning value with lifetime `'b` to binding with lifetime `'a`
 
 fn id<'a>(x: &'a i32) -> &'a i32 { x }
 

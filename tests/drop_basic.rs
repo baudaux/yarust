@@ -1,6 +1,7 @@
+//@ run-pass
 // Test: Drop trait — destructor called when value goes out of scope
-// expect: creating
-// expect: dropping
+
+static mut DROPPED: bool = false;
 
 struct Foo {
     x: i32,
@@ -8,11 +9,14 @@ struct Foo {
 
 impl Drop for Foo {
     fn drop(&mut self) {
-        println!("dropping");
+        unsafe { DROPPED = true; }
     }
 }
 
 fn main() {
-    println!("creating");
-    let f = Foo { x: 42 };
+    {
+        let f = Foo { x: 42 };
+        unsafe { assert!(!DROPPED); }
+    }
+    unsafe { assert!(DROPPED); }
 }

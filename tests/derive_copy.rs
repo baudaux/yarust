@@ -1,6 +1,5 @@
+//@ run-pass
 // Test: #[derive(Copy)] makes struct Copy — no use-after-move
-// expect: p2 = 10, 20
-// expect: p1 = 10, 20
 
 #[derive(Copy, Clone)]
 struct Point {
@@ -8,12 +7,13 @@ struct Point {
     y: i32,
 }
 
-fn consume_point(p: Point) {
-    println!("p2 = {}, {}", p.x, p.y);
+fn consume_point(p: Point) -> i32 {
+    p.x + p.y
 }
 
 fn main() {
     let p = Point { x: 10, y: 20 };
-    consume_point(p);       // p is copied, not moved
-    println!("p1 = {}, {}", p.x, p.y);  // OK because Point is Copy
+    assert_eq!(consume_point(p), 30);
+    assert_eq!(p.x, 10);  // OK because Point is Copy
+    assert_eq!(p.y, 20);
 }

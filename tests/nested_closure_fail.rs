@@ -1,10 +1,11 @@
+//@ check-fail
+//@ error-pattern: cannot assign to `x` because it is borrowed
 // Test: nested closure transitively captures outer borrow — mutation should fail
-// expect-compile-error: cannot assign to `x` because it is borrowed
 
 fn main() {
     let mut x = 5;
     let c1 = || {
-        let c2 = || println!("{}", x);
+        let c2 = || { let _ = x; };
         c2();
     };
     x = 10;

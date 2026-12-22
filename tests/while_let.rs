@@ -1,6 +1,4 @@
-// expect: running count = 3
-// expect: state is running
-// expect: state is not stopped
+//@ run-pass
 enum State {
     Running,
     Paused,
@@ -16,16 +14,18 @@ fn main() {
         count = count + 1;
         i = i + 1;
     }
-    println!("running count = {}", count);
+    assert_eq!(count, 3);
 
-    // while let with enum
     let s = State::Running;
+    let mut is_running = false;
     if let State::Running = s {
-        println!("state is running");
+        is_running = true;
     }
+    assert!(is_running);
+
+    let mut is_stopped = false;
     if let State::Stopped = s {
-        println!("state is stopped");
-    } else {
-        println!("state is not stopped");
+        is_stopped = true;
     }
+    assert!(!is_stopped);
 }

@@ -1,19 +1,13 @@
-// expect: a & b = 15
-// expect: a | b = 255
-// expect: a ^ b = 240
-// expect: b << 4 = 240
-// expect: a >> 4 = 15
-// expect: 15 / 4 = 3
-// expect: 15 % 4 = 3
+//@ run-pass
 fn main() {
     let a: i32 = 0xFF;
     let b: i32 = 0x0F;
 
-    println!("a & b = {}", a & b);
-    println!("a | b = {}", a | b);
-    println!("a ^ b = {}", a ^ b);
-    println!("b << 4 = {}", b << 4);
-    println!("a >> 4 = {}", a >> 4);
-    println!("15 / 4 = {}", 15 / 4);
-    println!("15 % 4 = {}", 15 % 4);
+    assert_eq!(a & b, 15);
+    assert_eq!(a | b, 255);
+    assert_eq!(a ^ b, 240);
+    assert_eq!(b << 4, 240);
+    assert_eq!(a >> 4, 15);
+    assert_eq!(15 / 4, 3);
+    assert_eq!(15 % 4, 3);
 }

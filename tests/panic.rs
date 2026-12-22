@@ -1,5 +1,4 @@
-// expect-exit: 1
-// expect: something went wrong
+//@ run-fail
 fn main() {
     panic!("something went wrong");
 }

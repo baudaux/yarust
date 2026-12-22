@@ -1,8 +1,4 @@
-// expect: first = 10
-// expect: longest = hello world
-// expect: val = 42
-// expect: method ret = 99
-
+//@ run-pass
 // Explicit lifetime annotation
 fn first<'a>(r: &'a i32) -> &'a i32 {
     r
@@ -37,18 +33,18 @@ impl Holder {
 fn main() {
     let x = 10;
     let r = first(&x);
-    println!("first = {}", *r);
+    assert_eq!(*r, 10);
 
     let s = "hello world";
     let t = "hi";
     let l = longest(s, t);
-    println!("longest = {}", l);
+    assert_eq!(l, "hello world");
 
     let h = Holder { val: 42 };
-    println!("val = {}", *h.get_ref());
+    assert_eq!(*h.get_ref(), 42);
 
     let a = 99;
     let b = 1;
     let p = pick_first(&a, &b);
-    println!("method ret = {}", *p);
+    assert_eq!(*p, 99);
 }

@@ -1,15 +1,14 @@
+//@ run-pass
 // Test: match borrows scrutinee through patterns
-// expect: got one
-// expect: got other: 42
 
-fn describe(n: i32) {
+fn describe(n: i32) -> i32 {
     match n {
-        1 => println!("got one"),
-        _ => println!("got other: {}", n),
+        1 => 1,
+        _ => n,
     }
 }
 
 fn main() {
-    describe(1);
-    describe(42);
+    assert_eq!(describe(1), 1);
+    assert_eq!(describe(42), 42);
 }

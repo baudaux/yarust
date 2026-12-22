@@ -1,22 +1,18 @@
-// expect: add(3, 4) = 7
-// expect: double(5) = 10
-// expect: square(6) = 36
-// expect: add_offset(42) = 142
-// expect: double(add(2, 3)) = 10
+//@ run-pass
 fn main() {
     let add = |a: i32, b: i32| a + b;
     let double = |x: i32| x * 2;
     let square = |x: i32| x * x;
 
-    println!("add(3, 4) = {}", add(3, 4));
-    println!("double(5) = {}", double(5));
-    println!("square(6) = {}", square(6));
+    assert_eq!(add(3, 4), 7);
+    assert_eq!(double(5), 10);
+    assert_eq!(square(6), 36);
 
     // Closure capturing outer variable
     let offset = 100;
     let add_offset = |x: i32| x + offset;
-    println!("add_offset(42) = {}", add_offset(42));
+    assert_eq!(add_offset(42), 142);
 
     // Nested closure calls
-    println!("double(add(2, 3)) = {}", double(add(2, 3)));
+    assert_eq!(double(add(2, 3)), 10);
 }

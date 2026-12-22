@@ -1,4 +1,4 @@
-// expect: 99
+//@ run-pass
 struct Y<T> { y: T }
 impl<T> Y<T> {
     fn new(val: T) -> Y<T> {
@@ -10,5 +10,5 @@ impl<T> Y<T> {
 }
 fn main() {
     let w = Y::new(99);
-    println!("{}", w.get());
+    assert_eq!(w.get(), 99);
 }

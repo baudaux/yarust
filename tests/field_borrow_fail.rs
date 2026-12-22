@@ -1,5 +1,5 @@
-// expect-compile-error: cannot borrow `p.a` as mutable more than once at a time
-
+//@ check-fail
+//@ error-pattern: cannot borrow `p.a` as mutable more than once at a time
 struct Point {
     a: i32,
     b: i32,

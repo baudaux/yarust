@@ -29,7 +29,7 @@ A Rust compiler (`rustc`) and package manager (`cargo`) written in AssemblyScrip
 - **`cargo fetch`**: downloads dependencies from the registry
 
 ### Test suite
-- **255 tests** covering arithmetic, control flow, closures, generics, borrow checking, lifetime errors, structs, enums, traits, pattern matching, modules, function pointers, intrinsics, and more
+- **271 tests** covering arithmetic, control flow, closures, generics, borrow checking, lifetime errors, structs, enums, traits, pattern matching, modules, function pointers, intrinsics, and more
 
 ## Prerequisites
 
@@ -165,7 +165,7 @@ exa-rust/
 │   │   └── decompress.ts     # .crate decompression (gzip + tar)
 │   ├── wit/                  # WIT world (CLI, filesystem, HTTP imports)
 │   └── dist/                 # Build output
-├── tests/                    # Test suite (255 .rs files)
+├── tests/                    # Test suite (271 .rs files)
 ├── build.sh                  # Build rustc + cargo
 ├── test.sh                   # Test runner
 └── TODO.md                   # Roadmap
@@ -197,10 +197,10 @@ source.rs → Lexer → Parser → AST
 | **References** | `&T`, `&mut T`, `*const T`, `*mut T`, reborrowing, two-phase borrows |
 | **Lifetimes** | `'a` annotations, elision, `where` bounds, variance |
 | **Control flow** | `if`/`else`, `loop`, `while`, `while let`, `for`, `match`, `if let`, `break` with values |
-| **Functions** | closures, higher-order functions, `fn(T)->U` pointers, `call_indirect`, recursion, generics |
-| **Structs** | fields, methods, `impl`, nested structs, tuple structs, `#[derive(...)]` |
-| **Enums** | variants with data, pattern matching, `Option<T>`, `Result<T,E>`, `while let Some(x)` |
-| **Traits** | `impl Trait for Type`, operator overloading, trait bounds |
+| **Functions** | closures, higher-order functions, `fn(T)->U` pointers, `call_indirect`, recursion, mutual recursion, generics |
+| **Structs** | fields, methods, `impl`, nested structs, tuple structs, functional update (`..base`), `#[derive(...)]` |
+| **Enums** | variants with data, struct-like variants, pattern matching, `Option<T>`, `Result<T,E>`, `while let Some(x)` |
+| **Traits** | `impl Trait for Type`, operator overloading, trait bounds, default methods |
 | **Modules** | `mod`, `use`, multi-file compilation |
 | **Macros** | `println!`, `print!`, `eprintln!`, `vec!`, `format!`, `assert!`, `panic!` |
 | **Error handling** | `?` operator, `Result<T,E>`, `Option<T>` |

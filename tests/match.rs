@@ -1,7 +1,4 @@
-// expect: 1 -> 10
-// expect: 2 -> 20
-// expect: 3 -> 30
-// expect: 5 -> 0
+//@ run-pass
 fn describe(n: i32) -> i32 {
     match n {
         1 => 10,
@@ -12,8 +9,8 @@ fn describe(n: i32) -> i32 {
 }
 
 fn main() {
-    println!("1 -> {}", describe(1));
-    println!("2 -> {}", describe(2));
-    println!("3 -> {}", describe(3));
-    println!("5 -> {}", describe(5));
+    assert_eq!(describe(1), 10);
+    assert_eq!(describe(2), 20);
+    assert_eq!(describe(3), 30);
+    assert_eq!(describe(5), 0);
 }

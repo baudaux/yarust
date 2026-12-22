@@ -1,6 +1,4 @@
-// expect: state: idle
-// expect: state: running
-// expect: state: done
+//@ run-pass
 enum State {
     Idle,
     Running,
@@ -27,11 +25,11 @@ impl State {
 
 fn main() {
     let mut s = State::Idle;
-    println!("state: {}", s.name());
+    assert_eq!(s.name(), "idle");
 
     s = s.next();
-    println!("state: {}", s.name());
+    assert_eq!(s.name(), "running");
 
     s = s.next();
-    println!("state: {}", s.name());
+    assert_eq!(s.name(), "done");
 }

@@ -1,7 +1,7 @@
-// expect: 4
+//@ run-pass
 fn add_or_bail(x: i32) -> i32 {
     x + { return x }
 }
 fn main() {
-    println!("{}", add_or_bail(4));
+    assert_eq!(add_or_bail(4), 4);
 }

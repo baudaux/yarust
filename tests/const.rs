@@ -1,7 +1,4 @@
-// expect: MAX = 100
-// expect: clamp(50) = 50
-// expect: clamp(200) = 100
-// expect: pi ~ 3
+//@ run-pass
 const MAX: i32 = 100;
 const PI_APPROX: i32 = 3;
 
@@ -13,8 +10,8 @@ fn clamp(x: i32) -> i32 {
 }
 
 fn main() {
-    println!("MAX = {}", MAX);
-    println!("clamp(50) = {}", clamp(50));
-    println!("clamp(200) = {}", clamp(200));
-    println!("pi ~ {}", PI_APPROX);
+    assert_eq!(MAX, 100);
+    assert_eq!(clamp(50), 50);
+    assert_eq!(clamp(200), 100);
+    assert_eq!(PI_APPROX, 3);
 }

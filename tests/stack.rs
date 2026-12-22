@@ -1,8 +1,4 @@
-// expect: size = 3
-// expect: peek = 30
-// expect: pop = 30
-// expect: pop = 20
-// expect: size = 1
+//@ run-pass
 struct Stack {
     data: [i32; 16],
     top: i32,
@@ -37,9 +33,9 @@ fn main() {
     s.push(10);
     s.push(20);
     s.push(30);
-    println!("size = {}", s.size());
-    println!("peek = {}", s.peek());
-    println!("pop = {}", s.pop());
-    println!("pop = {}", s.pop());
-    println!("size = {}", s.size());
+    assert_eq!(s.size(), 3);
+    assert_eq!(s.peek(), 30);
+    assert_eq!(s.pop(), 30);
+    assert_eq!(s.pop(), 20);
+    assert_eq!(s.size(), 1);
 }

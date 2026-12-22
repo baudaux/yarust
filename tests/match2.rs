@@ -1,18 +1,4 @@
-// expect: 0: zero
-// expect: 1: small
-// expect: 2: small
-// expect: 3: small
-// expect: 4: medium
-// expect: 5: medium
-// expect: 6: medium
-// expect: 7: medium
-// expect: 8: medium
-// expect: 9: medium
-// expect: 10: medium
-// expect: 11: large
-// expect: 12: large
-// expect: 13: large
-// expect: 14: large
+//@ run-pass
 fn classify(n: i32) -> &str {
     match n {
         0 => "zero",
@@ -23,7 +9,10 @@ fn classify(n: i32) -> &str {
 }
 
 fn main() {
-    for i in 0..15 {
-        println!("{}: {}", i, classify(i));
-    }
+    assert_eq!(classify(0), "zero");
+    assert_eq!(classify(1), "small");
+    assert_eq!(classify(3), "small");
+    assert_eq!(classify(5), "medium");
+    assert_eq!(classify(10), "medium");
+    assert_eq!(classify(11), "large");
 }

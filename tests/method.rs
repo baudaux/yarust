@@ -1,5 +1,4 @@
-// expect: val = 0
-// expect: inc = 1
+//@ run-pass
 struct Counter {
     val: i32,
 }
@@ -20,6 +19,6 @@ impl Counter {
 
 fn main() {
     let c: Counter = Counter::new();
-    println!("val = {}", c.get());
-    println!("inc = {}", c.inc());
+    assert_eq!(c.get(), 0);
+    assert_eq!(c.inc(), 1);
 }

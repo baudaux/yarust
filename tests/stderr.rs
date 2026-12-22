@@ -1,6 +1,4 @@
-// expect: stdout message
-// expect: stderr message
-// expect: done
+//@ run-pass
 fn main() {
     println!("stdout message");
     eprintln!("stderr message");

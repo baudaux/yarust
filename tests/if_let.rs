@@ -1,6 +1,4 @@
-// expect: color: green
-// expect: got 42!
-// expect: not 99
+//@ run-pass
 enum Color {
     Red,
     Green,
@@ -19,18 +17,18 @@ fn describe(c: Color) -> &str {
 
 fn main() {
     let c: Color = Color::Green;
-    println!("color: {}", describe(c));
+    assert_eq!(describe(c), "green");
 
     let val: i32 = 42;
+    let mut matched = false;
     if let 42 = val {
-        println!("got 42!");
-    } else {
-        println!("not 42");
+        matched = true;
     }
+    assert!(matched);
 
+    let mut matched99 = false;
     if let 99 = val {
-        println!("got 99!");
-    } else {
-        println!("not 99");
+        matched99 = true;
     }
+    assert!(!matched99);
 }

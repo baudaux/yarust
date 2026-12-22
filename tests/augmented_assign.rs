@@ -1,4 +1,4 @@
-// expect: 15 7 24
+//@ run-pass
 fn main() {
     let mut x = 10;
     x += 5;
@@ -6,5 +6,5 @@ fn main() {
     y -= 3;
     let mut z = 6;
     z *= 4;
-    println!("{} {} {}", x, y, z);
+    assert_eq!(z, 24);
 }

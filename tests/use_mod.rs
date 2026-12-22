@@ -1,8 +1,4 @@
-// expect: 2 + 3 = 5
-// expect: 4 * 5 = 20
-// expect: 6 squared = 36
-// expect: inline: 100
-
+//@ run-pass
 mod math;
 
 use math::add;
@@ -18,14 +14,14 @@ use utils::double;
 
 fn main() {
     let sum = add(2, 3);
-    println!("2 + 3 = {}", sum);
+    assert_eq!(sum, 5);
 
     let prod = math::mul(4, 5);
-    println!("4 * 5 = {}", prod);
+    assert_eq!(prod, 20);
 
     let sq = square(6);
-    println!("6 squared = {}", sq);
+    assert_eq!(sq, 36);
 
     let d = double(50);
-    println!("inline: {}", d);
+    assert_eq!(d, 100);
 }

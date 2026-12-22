@@ -1,8 +1,8 @@
-// expect: 15
+//@ run-pass
 fn apply(f: fn(i32) -> i32, x: i32) -> i32 {
     f(x)
 }
 fn add5(x: i32) -> i32 { x + 5 }
 fn main() {
-    println!("{}", apply(add5, 10));
+    assert_eq!(apply(add5, 10), 15);
 }

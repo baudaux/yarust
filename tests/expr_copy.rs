@@ -1,7 +1,7 @@
-// expect: 10
+//@ run-pass
 fn main() {
     let x: i32 = 10;
     let y: i32 = x;
     assert_eq!(x, y);
-    println!("{}", y);
+    assert_eq!(y, 10);
 }

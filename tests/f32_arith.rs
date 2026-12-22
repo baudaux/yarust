@@ -1,7 +1,5 @@
-// Test: f32 arithmetic and println
-// expect: 5.500000
-// expect: 1.500000
-// expect: 7.000000
+//@ run-pass
+// Test: f32 arithmetic
 
 fn main() {
     let a: f32 = 3.5f32;
@@ -9,7 +7,10 @@ fn main() {
     let sum = a + b;
     let diff = a - b;
     let prod = a * b;
-    println!("{}", sum);
-    println!("{}", diff);
-    println!("{}", prod);
+    assert!(sum > 5.4f32);
+    assert!(sum < 5.6f32);
+    assert!(diff > 1.4f32);
+    assert!(diff < 1.6f32);
+    assert!(prod > 6.9f32);
+    assert!(prod < 7.1f32);
 }

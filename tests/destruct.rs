@@ -1,7 +1,4 @@
-// expect: x = 20
-// expect: y = 10
-// expect: lo = 7
-// expect: hi = 42
+//@ run-pass
 fn swap(a: i32, b: i32) -> (i32, i32) {
     (b, a)
 }
@@ -12,10 +9,10 @@ fn min_max(a: i32, b: i32) -> (i32, i32) {
 
 fn main() {
     let (x, y) = swap(10, 20);
-    println!("x = {}", x);
-    println!("y = {}", y);
+    assert_eq!(x, 20);
+    assert_eq!(y, 10);
 
     let (lo, hi) = min_max(42, 7);
-    println!("lo = {}", lo);
-    println!("hi = {}", hi);
+    assert_eq!(lo, 7);
+    assert_eq!(hi, 42);
 }

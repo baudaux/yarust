@@ -1,7 +1,5 @@
+//@ run-pass
 // Test: struct with mixed primitive type fields
-// expect: 10
-// expect: 3.140000
-// expect: 255
 
 struct Mixed {
     count: i32,
@@ -11,7 +9,8 @@ struct Mixed {
 
 fn main() {
     let m = Mixed { count: 10, value: 3.14, byte: 255 };
-    println!("{}", m.count);
-    println!("{}", m.value);
-    println!("{}", m.byte);
+    assert_eq!(m.count, 10);
+    assert!(m.value > 3.13);
+    assert!(m.value < 3.15);
+    assert_eq!(m.byte, 255);
 }
