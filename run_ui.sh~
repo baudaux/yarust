@@ -1,0 +1,192 @@
+
+#!/bin/bash
+# Run a basic subset of Rust tests/ui with exaequOS rustc.wasm.
+#
+# Usage:
+#   bash run_ui.sh [tests/ui/subdirectory]
+#   RUSTC=/path/to/rustc.wasm bash run_ui.sh
+#
+# Run from the root of the cloned rust repository.
+
+RUSTC="${RUSTC:-rustc/dist/rustc.wasm}"
+WEX="${WEX:-wasmtime}"
+UI_DIR="${1:-tests/ui}"
+OUT="ui-results"
+
+mkdir -p "$OUT"
+SUMMARY="$OUT/summary.tsv"
+printf "Test\tExpected\tActual\tResult\n" > "$SUMMARY"
+
+passed=0
+failed=0
+skipped=0
+
+# Normalize line endings and repository paths.
+normalize() {
+    sed "s|$PWD|\$DIR|g" "$1" | tr -d '\r'
+}
+
+run_test() {
+    local src="$1"
+    local name="${src#"$UI_DIR"/}"
+    local base="${src%.rs}"
+    local log="$OUT/$(echo "$name" | tr '/' '_')"
+    local wasm="${log}.wasm"
+
+    local mode="check-fail"
+    local edition=""
+    local extra_flags=""
+    local error_pattern=""
+    local unsupported=0
+
+    # Read compiletest directives.
+    while IFS= read -r line; do
+        case "$line" in
+            *"//@ check-pass"*) mode="check-pass" ;;
+            *"//@ check-fail"*) mode="check-fail" ;;
+            *"//@ build-pass"*) mode="build-pass" ;;
+            *"//@ build-fail"*) mode="UNSUPPORTED" ;;
+            *"//@ run-pass"*) mode="run-pass" ;;
+            *"//@ run-fail-or-crash"*) mode="UNSUPPORTED" ;;
+            *"//@ run-fail"*) mode="run-fail" ;;
+            *"//@ run-crash"*) mode="run-crash" ;;
+            *"//@ edition:"*)
+                edition=$(echo "$line" | sed 's/.*edition:[[:space:]]*//')
+                ;;
+            *"//@ compile-flags:"*)
+                extra_flags=$(echo "$line" | sed 's/.*compile-flags:[[:space:]]*//')
+                ;;
+            *"//@ error-pattern:"*)
+                error_pattern=$(echo "$line" | sed 's/.*error-pattern:[[:space:]]*//')
+                ;;
+            *"//@ revisions:"*|*"//@["*|*"//@ aux-build:"*|*"//@ aux-crate:"*|*"//@ proc-macro:"*|*"//@ run-rustfix"*|*"//@ normalize-"*|*"//@ only-"*|*"//@ ignore-"*|*"//@ needs-"*)
+                unsupported=1
+                ;;
+        esac
+    done < "$src"
+
+    if [ "$unsupported" -eq 1 ] || [ "$mode" = "UNSUPPORTED" ]; then
+        printf "%s\t%s\tSKIP\tSKIP\n" "$name" "$mode" >> "$SUMMARY"
+        skipped=$((skipped + 1))
+        return
+    fi
+
+    local flags=()
+    [ -n "$edition" ] && flags+=(--edition "$edition")
+
+    # Simple whitespace-separated compile-flags are supported.
+    if [ -n "$extra_flags" ]; then
+        read -r -a parsed_flags <<< "$extra_flags"
+        flags+=("${parsed_flags[@]}")
+    fi
+
+    local emit_flags=()
+    case "$mode" in
+        check-pass|check-fail)
+            emit_flags+=(--emit=metadata -o "${log}.rmeta")
+            ;;
+        *)
+            emit_flags+=(-o "$wasm")
+            ;;
+    esac
+
+    rm -f "$wasm" "${log}.rmeta"
+
+    echo "[$mode] $name"
+
+    "$WEX" "$RUSTC" "$src" "${flags[@]}" \
+        "${emit_flags[@]}" > "${log}.stdout" 2> "${log}.stderr"
+    local compile_status=$?
+
+    local actual="PASS"
+    local expected="$mode"
+
+    case "$mode" in
+        check-fail)
+            [ "$compile_status" -eq 0 ] && actual="UNEXPECTED_PASS"
+            ;;
+        check-pass|build-pass|run-pass|run-fail|run-crash)
+            [ "$compile_status" -ne 0 ] && actual="COMPILE_FAIL"
+            ;;
+    esac
+
+    # Run executable tests.
+    if [ "$compile_status" -eq 0 ] &&
+       [[ "$mode" == run-* ]]; then
+        "$WEX" "$wasm" > "${log}.run.stdout" 2> "${log}.run.stderr"
+        local run_status=$?
+
+        case "$mode" in
+            run-pass)
+                [ "$run_status" -ne 0 ] && actual="RUN_FAIL"
+                ;;
+            run-fail)
+                if [ "$run_status" -lt 1 ] || [ "$run_status" -gt 127 ]; then
+                    actual="WRONG_RUN_STATUS"
+                fi
+                ;;
+            run-crash)
+                if [ "$run_status" -le 127 ]; then
+                    actual="EXPECTED_CRASH_NOT_FOUND"
+                fi
+                ;;
+        esac
+    fi
+
+    # Check error-pattern if present.
+    if [ -n "$error_pattern" ] &&
+       ! grep -Fq "$error_pattern" "${log}.stderr"; then
+        actual="ERROR_PATTERN_MISSING"
+    fi
+
+    # Compare compiler output with reference snapshots.
+    # This first version uses basic path and newline normalization.
+    for ext in stderr stdout; do
+        expected_file="${base}.${ext}"
+        actual_file="${log}.${ext}"
+
+        if [ -f "$expected_file" ]; then
+            normalize "$expected_file" > "${log}.expected.${ext}"
+            normalize "$actual_file" > "${log}.actual.${ext}"
+
+            if ! diff -q "${log}.expected.${ext}" \
+                          "${log}.actual.${ext}" >/dev/null; then
+                actual="OUTPUT_MISMATCH"
+                diff -u "${log}.expected.${ext}" \
+                        "${log}.actual.${ext}" > "${log}.${ext}.diff"
+            fi
+        fi
+    done
+
+    if [ "$actual" = "PASS" ]; then
+        passed=$((passed + 1))
+    else
+        failed=$((failed + 1))
+    fi
+
+    printf "%s\t%s\t%s\t%s\n" \
+        "$name" "$expected" "$actual" \
+        "$([ "$actual" = PASS ] && echo PASS || echo FAIL)" >> "$SUMMARY"
+}
+
+if [ ! -f "$RUSTC" ]; then
+    echo "Compiler not found: $RUSTC"
+    exit 2
+fi
+
+if [ ! -d "$UI_DIR" ]; then
+    echo "Directory not found: $UI_DIR"
+    exit 2
+fi
+
+while IFS= read -r src; do
+    run_test "$src"
+done < <(find "$UI_DIR" -type f -name '*.rs' | sort)
+
+echo
+echo "========== UI TEST SUMMARY =========="
+echo "Passed : $passed"
+echo "Failed : $failed"
+echo "Skipped: $skipped"
+echo "Total  : $((passed + failed + skipped))"
+echo "Report : $SUMMARY"

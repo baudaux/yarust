@@ -45,7 +45,7 @@ run_test() {
             if [ -n "$expected_errors" ]; then
                 local missing=""
                 while IFS= read -r pattern; do
-                    if ! echo "$compile_out" | grep -qF "$pattern"; then
+                    if ! grep -Fq "$pattern" <<< "$compile_out"; then
                         missing="$missing  $pattern"
                     fi
                 done <<< "$expected_errors"
@@ -85,7 +85,7 @@ run_test() {
 
     # Run
     local rc=0
-    run_out=$(timeout 5 wasmtime "$wasm" 2>&1) || rc=$?
+    run_out=$(perl -e 'alarm shift; exec @ARGV' 5 wasmtime "$wasm" 2>&1) || rc=$?
 
     # Check exit code
     if [ "$rc" -ne "$expect_exit" ]; then
